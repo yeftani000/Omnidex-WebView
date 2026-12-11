@@ -1,1 +1,28 @@
-# Omnidex-WebView
+# Omnidex GA (Android)
+
+Wrapper app for **omni.gatcg.com** plus native Grand Archive tools.
+
+| Tab | What it does |
+|---|---|
+| **Omnidex** | WebView of omni.gatcg.com. Cookies persist, popup sign-in windows, file upload, store-locator GPS, external links open in Chrome Custom Tabs. |
+| **Tools** | The original native features: Profile (scores/emblems), Events (info, players, standings, pairings, decklists), Deck validator. Browsing an `/events/<id>` page in the Omnidex tab shows a shortcut chip into Events. |
+| **Life** | Champion tracker: Life stat, damage counters, remaining life, Lv 0–3 (re-enter Life stat on level change), Enlighten counter, undo/history, D6 / coin / random first player, 2–4 players, state saved. "Cari champion" fills Life from api.gatcg.com. |
+| **Rules** | Live from rules.gatcg.com (the page linked from gatcg.com/article/rules): table of contents, changelog/rulings, full-text search, offline download, auto-refresh when the changelog's newest entry changes. |
+
+## Build with GitHub
+1. Create an empty GitHub repo, then:
+   ```bash
+   git init && git add . && git commit -m "Omnidex GA"
+   git branch -M main
+   git remote add origin https://github.com/<you>/<repo>.git
+   git push -u origin main
+   ```
+2. Open **Actions → Android CI**. When it finishes, download the `omnidex-debug-apk` artifact and install it.
+3. Release: `git tag v1.1 && git push --tags` publishes a GitHub Release with the APK.
+4. Optional signed release: add secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+## Google login
+Google blocks sign-in inside embedded WebViews. The app uses a "Chrome-like" user agent and drops the
+`X-Requested-With` header (Settings → *Mode kompatibel login Google*, on by default). This is not an
+official Google feature and may stop working; if blocked, the app offers **Login lewat Chrome**.
+A fully supported native login would need Grand Archive to authorize this app for accounts.gatcg.com.
