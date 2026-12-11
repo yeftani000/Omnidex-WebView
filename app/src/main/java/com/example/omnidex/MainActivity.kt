@@ -23,6 +23,12 @@ class MainActivity : ComponentActivity() {
         omni.fileCb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res.resultCode, res.data))
         omni.fileCb = null
     }
+    private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) omni.writeExport(uri)
+    }
+    private val openDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) omni.readImport(uri)
+    }
     private val locationPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         omni.onLocationResult(res.values.any { it })
     }
@@ -37,7 +43,9 @@ class MainActivity : ComponentActivity() {
                     android.Manifest.permission.ACCESS_FINE_LOCATION,
                     android.Manifest.permission.ACCESS_COARSE_LOCATION
                 ))
-            }
+            },
+            createDoc = { name -> createDoc.launch(name) },
+            openDoc = { openDoc.launch(arrayOf("*/*")) }
         )
         val scheme = darkColorScheme(
             primary = Color(0xFFE8B84A), background = Color(0xFF0B1220), surface = Color(0xFF141C2E),

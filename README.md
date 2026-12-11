@@ -26,3 +26,11 @@ Google blocks sign-in inside embedded WebViews. The app uses a "Chrome-like" use
 `X-Requested-With` header (Settings → *Mode kompatibel login Google*, on by default). This is not an
 official Google feature and may stop working; if blocked, the app offers **Login lewat Chrome**.
 A fully supported native login would need Grand Archive to authorize this app for accounts.gatcg.com.
+
+## Keeping the login
+- **Same signature on every build**: `app/omnidex-shared.keystore` signs debug and release builds, so a new APK updates the
+  installed app in place (no uninstall) and cookies/data stay. Do not delete or regenerate this file. If you uninstall an APK
+  that was signed with an older, different key, Android requires one uninstall (login is lost once).
+- **Uninstall / new phone**: Omnidex tab -> Settings -> *Simpan sesi login ke file* (AES-GCM encrypted with your passphrase),
+  then *Pulihkan sesi dari file* after reinstalling. Best-effort: cookies + omni.gatcg.com localStorage.
+- Android Auto Backup rules also include the WebView cookies (works for Google-backup restores, not for sideloaded installs).

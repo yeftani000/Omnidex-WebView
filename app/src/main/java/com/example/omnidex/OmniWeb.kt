@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.ViewGroup
+import android.widget.Toast
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
@@ -76,6 +77,13 @@ data class OmniIds(
     val lastPlayer: String? = null,
 )
 
+private val SESSION_URLS = listOf(
+    "https://omni.gatcg.com", "https://gatcg.com", "https://www.gatcg.com",
+    "https://api.gatcg.com", "https://accounts.gatcg.com", "https://login.gatcg.com"
+)
+
+private const val DUMP_LS_JS = """(function(){var o={};try{if(location.hostname==='omni.gatcg.com'){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);o[k]=localStorage.getItem(k)}}}catch(e){}return JSON.stringify(o)})()"""
+
 private const val SCAN_JS = """(function(){var r={ev:[],evLinks:[],pl:[],plLinks:[],mine:[]};
 function add(a,v){v=String(v);if(/^[0-9]{1,9}$/.test(v)&&a.indexOf(v)<0&&a.length<12)a.push(v)}
 var reE=/\/events?\/([0-9]+)/i,reP=/\/(?:players?|profiles?|users?|members?)\/([0-9]+)/i,m;
@@ -92,6 +100,8 @@ class OmniWeb(
     private val activity: Activity,
     private val pickFile: (Intent) -> Boolean,
     private val requestLocation: () -> Unit,
+    private val createDoc: (String) -> Unit,
+    private val openDoc: () -> Unit,
 ) {
     private val prefs = activity.getSharedPreferences("omnidex", 0)
     private val main = Handler(Looper.getMainLooper())
@@ -104,6 +114,9 @@ class OmniWeb(
     val compatLogin = mutableStateOf(prefs.getBoolean("compat_login", true))
     val ids = mutableStateOf(OmniIds())
     private val scanRunnable = Runnable { scanIds() }
+    val importText = mutableStateOf<String?>(null)   // encrypted session file waiting for a passphrase
+    private var pendingExport: String? = null
+    private var pendingLs: String? = null            // localStorage to inject after restoring a session
 
     var fileCb: ValueCallback<Array<Uri>>? = null
     private var geoPending: Pair<String, GeolocationPermissions.Callback>? = null
@@ -121,6 +134,55 @@ class OmniWeb(
     fun destroy() { closePopup(); webView.destroy() }
 
     fun loadUrl(url: String) { webView.loadUrl(url) }
+
+    // ---------- login session backup / restore (survives uninstall / signature change) ----------
+    fun toast(m: String) = Toast.makeText(activity, m, Toast.LENGTH_LONG).show()
+    fun pickSessionFile() = openDoc()
+
+    fun exportSession(pass: String) {
+        webView.evaluateJavascript(DUMP_LS_JS) { raw ->
+            val cookies = JSONObject()
+            SESSION_URLS.forEach { u -> CookieManager.getInstance().getCookie(u)?.let { cookies.put(u, it) } }
+            val o = JSONObject().put("v", 1).put("cookies", cookies)
+            runCatching { (JSONTokener(raw ?: "null").nextValue() as? String)?.let { o.put("ls", JSONObject(it)) } }
+            if (cookies.length() == 0 && !o.has("ls")) { toast("Belum ada sesi login untuk disimpan. Login dulu."); return@evaluateJavascript }
+            pendingExport = SessionCrypto.encrypt(o.toString(), pass)
+            createDoc("omnidex-session.bin")
+        }
+    }
+
+    fun writeExport(uri: Uri) {
+        try {
+            activity.contentResolver.openOutputStream(uri)?.use { it.write((pendingExport ?: "").toByteArray()) }
+            toast("Sesi tersimpan (terenkripsi). Simpan file ini di tempat aman.")
+        } catch (e: Exception) { toast("Gagal menyimpan: ${e.message}") }
+        pendingExport = null
+    }
+
+    fun readImport(uri: Uri) {
+        try {
+            importText.value = activity.contentResolver.openInputStream(uri)?.use { String(it.readBytes()) }
+        } catch (e: Exception) { toast("Gagal membaca file: ${e.message}") }
+    }
+
+    /** @return error message, or null when restored. */
+    fun importSession(pass: String): String? {
+        val enc = importText.value ?: return "Tidak ada file"
+        val json = try { SessionCrypto.decrypt(enc, pass) } catch (e: Exception) { return "Passphrase salah atau file rusak" }
+        val o = JSONObject(json)
+        val cm = CookieManager.getInstance()
+        o.optJSONObject("cookies")?.let { c ->
+            c.keys().forEach { url ->
+                c.getString(url).split("; ").forEach { pair -> cm.setCookie(url, "$pair; Max-Age=2592000; Path=/; Secure") }
+            }
+        }
+        cm.flush()
+        pendingLs = o.optJSONObject("ls")?.toString()
+        importText.value = null
+        webView.loadUrl(OMNI_HOME)
+        toast("Sesi dipulihkan.")
+        return null
+    }
 
     /** Reads Player/Event IDs from the current page (URL, links, and the logged-in account's storage). */
     fun scanIds(done: ((OmniIds) -> Unit)? = null) {
@@ -262,7 +324,14 @@ class OmniWeb(
 
             override fun onPageFinished(view: WebView, url: String) {
                 CookieManager.getInstance().flush()
-                if (!isPopup) { canGoBack.value = view.canGoBack(); scheduleScan() }
+                if (!isPopup) {
+                    canGoBack.value = view.canGoBack(); scheduleScan()
+                    val ls = pendingLs
+                    if (ls != null && Uri.parse(url).host == "omni.gatcg.com") {
+                        pendingLs = null
+                        view.evaluateJavascript("(function(){try{var d=$ls;for(var k in d)localStorage.setItem(k,d[k]);return 1}catch(e){return 0}})()") { view.reload() }
+                    }
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -312,6 +381,7 @@ class OmniWeb(
 fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as Activity
     var showSettings by remember { mutableStateOf(false) }
+    var exportAsk by remember { mutableStateOf(false) }
     val popup = web.popup.value
     val url = web.currentUrl.value
 
@@ -370,6 +440,17 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
         }
     }
 
+    val importing = web.importText.value != null
+    if (exportAsk || importing) {
+        PassphraseDialog(
+            title = if (importing) "Passphrase file sesi" else "Buat passphrase untuk enkripsi",
+            minLen = if (importing) 1 else 4,
+            onDismiss = { exportAsk = false; web.importText.value = null }
+        ) { p ->
+            if (importing) web.importSession(p)?.let { web.toast(it) } else { web.exportSession(p); exportAsk = false }
+        }
+    }
+
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
@@ -388,6 +469,14 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
                         }
                         Switch(web.compatLogin.value, { web.setCompat(it) })
                     }
+                    Text("Sesi login", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Cookie WebView hilang saat aplikasi di-uninstall. Simpan sesi ke file terenkripsi, lalu pulihkan setelah install ulang. " +
+                            "Terbaik-usaha: bila situs menyimpan token di tempat lain, mungkin perlu login ulang.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton({ exportAsk = true; showSettings = false }, Modifier.fillMaxWidth()) { Text("Simpan sesi login ke file…") }
+                    OutlinedButton({ web.pickSessionFile(); showSettings = false }, Modifier.fillMaxWidth()) { Text("Pulihkan sesi dari file…") }
                     OutlinedButton({ web.clearSession(); showSettings = false }, Modifier.fillMaxWidth()) {
                         Text("Logout / hapus cookie")
                     }
@@ -428,4 +517,19 @@ fun OmniIdButton(omni: OmniWeb, showPlayers: Boolean, onPlayer: (String) -> Unit
             }
         )
     }
+}
+
+
+@Composable
+fun PassphraseDialog(title: String, minLen: Int, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    var v by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(title) },
+        text = {
+            OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Passphrase") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        },
+        confirmButton = { TextButton({ if (v.length >= minLen) onOk(v) }, enabled = v.length >= minLen) { Text("OK") } },
+        dismissButton = { TextButton(onDismiss) { Text("Batal") } }
+    )
 }

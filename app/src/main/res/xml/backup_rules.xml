@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 6-11 Auto Backup: keep the WebView login (cookies + localStorage) and app settings -->
+<full-backup-content>
+    <include domain="root" path="app_webview/Default/Cookies" />
+    <include domain="root" path="app_webview/Default/Local Storage" />
+    <include domain="sharedpref" path="omnidex.xml" />
+</full-backup-content>

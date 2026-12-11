@@ -31,6 +31,10 @@ object Api {
     suspend fun championLineages(): List<JSONObject> =
         JSONArray(call(Request.Builder().url("https://api.gatcg.com/champions/?cards=all").build())).objs()
 
+    /** GET /cards/search?<query> -> data[] */
+    suspend fun cardsSearch(query: String): List<JSONObject> =
+        (JSONObject(call(Request.Builder().url("https://api.gatcg.com/cards/search?$query").build())).optJSONArray("data") ?: JSONArray()).objs()
+
     /** GET /cards/{slug} (full card incl. level + life). */
     suspend fun cardBySlug(slug: String): JSONObject =
         JSONObject(call(Request.Builder().url("https://api.gatcg.com/cards/$slug").build()))

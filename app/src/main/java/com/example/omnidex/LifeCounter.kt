@@ -49,10 +49,17 @@ data class Champ(
     val counters: List<Counter> = emptyList(),
     val lineage: String? = null,                       // champion lineage, e.g. "Lorraine"
     val levelOptions: Map<Int, List<Int>> = emptyMap(), // level -> possible Life values (from card data)
-    val counterHints: List<String> = emptyList()        // counter names found in this champion's card text
+    val counterHints: List<String> = emptyList(),       // counter names found in this champion's card text
+    val lifeMod: Int = 0,                               // +/- Life from effects (e.g. Exia, Jin, Dante)
+    val spirit: String? = null,                         // Level 0 Spirit champion card
+    val spiritLife: Int? = null
 ) {
-    val remaining get() = life - damage
-    val dead get() = life > 0 && damage >= life
+    val maxLife get() = life + lifeMod
+    val remaining get() = maxLife - damage
+    val dead get() = maxLife > 0 && damage >= maxLife
+    /** Possible Life values for [level]: Lv0 comes from the Spirit card, Lv1+ from the lineage card data. */
+    fun optionsFor(level: Int): List<Int> =
+        if (level == 0) listOfNotNull(spiritLife).ifEmpty { levelOptions[0].orEmpty() } else levelOptions[level].orEmpty()
 }
 
 data class LogEntry(val player: Int, val text: String, val before: Champ)
@@ -75,7 +82,8 @@ private fun Champ.toJson(): JSONObject {
     val lo = JSONObject(); levelOptions.forEach { (k, v) -> lo.put(k.toString(), JSONArray(v)) }
     return JSONObject().put("name", name).put("life", life).put("damage", damage).put("level", level)
         .put("counters", c).put("lineage", lineage ?: JSONObject.NULL).put("lo", lo)
-        .put("hints", JSONArray(counterHints))
+        .put("hints", JSONArray(counterHints)).put("mod", lifeMod)
+        .put("spirit", spirit ?: JSONObject.NULL).put("sl", spiritLife ?: JSONObject.NULL)
 }
 
 private fun champFromJson(o: JSONObject): Champ {
@@ -91,7 +99,10 @@ private fun champFromJson(o: JSONObject): Champ {
     return Champ(
         o.getString("name"), o.getInt("life"), o.getInt("damage"), o.getInt("level"), counters,
         if (o.isNull("lineage")) null else o.optString("lineage"), lo,
-        o.optJSONArray("hints")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+        o.optJSONArray("hints")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+        o.optInt("mod", 0),
+        if (o.isNull("spirit")) null else o.optString("spirit"),
+        if (o.isNull("sl")) null else o.optInt("sl")
     )
 }
 
@@ -226,10 +237,11 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { dialog = "name" }) {
                     Text(c.name, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
-                    Text(c.lineage?.let { "$it • Lv ${c.level}" } ?: "Champion belum dipilih",
+                    Text(listOfNotNull(c.spirit, c.lineage).joinToString(" • ").ifEmpty { "Pilih Spirit (Lv 0) & lineage" } + " • Lv ${c.level}",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 }
-                TextButton({ dialog = "champion" }) { Text("Pilih champion") }
+                TextButton({ dialog = "spirit" }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Spirit") }
+                TextButton({ dialog = "champion" }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Lineage") }
             }
 
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -237,7 +249,8 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                     Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
                     Text(c.damage.toString(), fontSize = 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                     Text(
-                        if (c.dead) "KALAH • damage ≥ Life ${c.life}" else "Sisa Life ${c.remaining} / ${c.life}",
+                        if (c.dead) "KALAH • damage ≥ Life ${c.maxLife}"
+                        else "Sisa Life ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
                         Modifier.clickable { dialog = "life" },
                         style = MaterialTheme.typography.titleSmall,
                         color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
@@ -262,6 +275,9 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                     onPlus = { if (c.level < maxLevel) changeLevel(c.level + 1) })
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
+                    ModChip(c.lifeMod,
+                        onMinus = { state.update(i, "${c.name}: Life mod ${c.lifeMod - 1}") { it.copy(lifeMod = it.lifeMod - 1) } },
+                        onPlus = { state.update(i, "${c.name}: Life mod ${c.lifeMod + 1}") { it.copy(lifeMod = it.lifeMod + 1) } })
                     c.counters.forEachIndexed { idx, ct ->
                         CounterChip(ct,
                             onMinus = { state.update(i, "${c.name}: ${ct.name} −1") { p -> p.withCounter(idx) { it.copy(value = (it.value - 1).coerceAtLeast(0)) } } },
@@ -289,16 +305,18 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
             title = { Text("Level ${c.level} → $levelTarget") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val opts = c.levelOptions[levelTarget].orEmpty()
-                    if (c.lineage != null && opts.isNotEmpty()) {
-                        Text("Lineage ${c.lineage} (data kartu):", style = MaterialTheme.typography.labelMedium)
+                    val opts = c.optionsFor(levelTarget)
+                    val src = if (levelTarget == 0) "Spirit ${c.spirit ?: ""}" else "Lineage ${c.lineage ?: ""}"
+                    if (opts.isNotEmpty()) {
+                        Text("$src (data kartu):", style = MaterialTheme.typography.labelMedium)
                         opts.forEach { l ->
                             Button({ setLevel(levelTarget, l); dialog = null }, Modifier.fillMaxWidth()) { Text("Lv $levelTarget • Life $l") }
                         }
-                    } else if (c.lineage != null) {
-                        Text("Tidak ada data Lv $levelTarget untuk ${c.lineage}.", style = MaterialTheme.typography.bodySmall)
+                    } else if (c.lineage != null || c.spirit != null) {
+                        Text("Tidak ada data Lv $levelTarget untuk $src.", style = MaterialTheme.typography.bodySmall)
                     }
-                    OutlinedButton({ dialog = "champion_level" }, Modifier.fillMaxWidth()) { Text("Ganti champion (lineage lain)…") }
+                    if (levelTarget == 0) OutlinedButton({ dialog = "spirit" }, Modifier.fillMaxWidth()) { Text("Ganti Spirit…") }
+                    else OutlinedButton({ dialog = "champion_level" }, Modifier.fillMaxWidth()) { Text("Ganti champion (lineage lain)…") }
                     TextButton({ dialog = "level_manual" }, Modifier.fillMaxWidth()) { Text("Isi Life manual") }
                 }
             },
@@ -321,12 +339,18 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
         "champion" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints ->
             state.update(i, "${c.name}: champion $lineage") { p ->
                 // keep the current level; take Life for it from the card data when available
-                val life = options[p.level]?.firstOrNull() ?: p.life
+                val life = (if (p.level == 0) p.spiritLife else options[p.level]?.firstOrNull()) ?: p.life
                 p.copy(lineage = lineage, levelOptions = options, counterHints = hints, life = life)
             }
             dialog = null
         }
-        "counter_add" -> CounterAddDialog(c.counterHints, state.players.flatMap { p -> p.counters.map { it.name } }, { dialog = null }) { n ->
+        "spirit" -> SpiritPickDialog({ dialog = null }) { name, life ->
+            state.update(i, "${c.name}: Spirit $name (Life $life)") { p ->
+                p.copy(spirit = name, spiritLife = life, life = if (p.level == 0) life else p.life)
+            }
+            dialog = null
+        }
+        "counter_add" -> CounterAddDialog(c.counterHints, state.players.flatMap { p -> p.counters.map { it.name } }, c.counters.map { it.name }, { dialog = null }) { n ->
             state.update(i, "${c.name}: counter $n") { it.copy(counters = it.counters + Counter(n)) }; dialog = null
         }
         "counter_edit" -> {
@@ -348,6 +372,18 @@ private fun CounterChip(ct: Counter, onMinus: () -> Unit, onPlus: () -> Unit, on
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onMinus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("−") }
             Text("${ct.name} ${ct.value}", Modifier.clickable(onClick = onEdit), style = MaterialTheme.typography.labelLarge)
+            TextButton(onPlus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("+") }
+        }
+    }
+}
+
+@Composable
+private fun ModChip(mod: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onMinus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("−") }
+            Text("Life ${if (mod > 0) "+" else ""}$mod", style = MaterialTheme.typography.labelLarge,
+                color = if (mod != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             TextButton(onPlus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("+") }
         }
     }
@@ -377,7 +413,7 @@ private fun TextDialog(title: String, initial: String, numeric: Boolean, onDismi
 }
 
 @Composable
-private fun CounterAddDialog(hints: List<String>, used: List<String>, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+private fun CounterAddDialog(hints: List<String>, used: List<String>, existing: List<String>, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var v by remember { mutableStateOf("") }
     val fromChampion = hints.distinct()
     val official = OFFICIAL_COUNTERS.filter { it !in fromChampion }
@@ -397,12 +433,20 @@ private fun CounterAddDialog(hints: List<String>, used: List<String>, onDismiss:
                 group("Dari kartu champion (tap untuk tambah)", fromChampion)
                 group("Counter resmi (Comprehensive Rules)", official)
                 group("Sudah dipakai di game ini", others)
-                OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Atau ketik nama counter lain") })
+                OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Nama counter (kosong = Counter generic)") })
             }
         },
-        confirmButton = { TextButton({ if (v.isNotBlank()) onOk(v.trim()) }) { Text("Tambah") } },
+        // blank name -> generic "Counter" (numbered when one already exists)
+        confirmButton = { TextButton({ onOk(v.trim().ifBlank { genericName(existing) }) }) { Text(if (v.isBlank()) "Tambah (generic)" else "Tambah") } },
         dismissButton = { TextButton(onDismiss) { Text("Batal") } }
     )
+}
+
+private fun genericName(existing: List<String>): String {
+    if (existing.none { it.equals("Counter", true) }) return "Counter"
+    var n = 2
+    while (existing.any { it.equals("Counter $n", true) }) n++
+    return "Counter $n"
 }
 
 @Composable
@@ -488,6 +532,48 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
         confirmButton = {}, dismissButton = { TextButton(onDismiss) { Text("Tutup") } }
     )
 }
+
+/** Level 0 champions ("Spirit") — Life comes from the Spirit card. */
+@Composable
+private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int) -> Unit) {
+    var list by remember { mutableStateOf(spiritCache ?: emptyList()) }
+    var loading by remember { mutableStateOf(spiritCache == null) }
+    var err by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        if (spiritCache == null) {
+            try {
+                var cards = Api.cardsSearch("type=CHAMPION&sort=level&page_size=50")
+                var lv0 = cards.filter { it.intStat("level") == 0 && (it.intStat("life") ?: 0) > 0 }
+                if (lv0.isEmpty()) {
+                    cards = Api.cardsSearch("name=Spirit&page_size=50")
+                    lv0 = cards.filter { it.intStat("level") == 0 && (it.intStat("life") ?: 0) > 0 }
+                }
+                val res = lv0.map { it.optString("name") to (it.intStat("life") ?: 0) }.distinct().sortedBy { it.first }
+                if (res.isEmpty()) err = "Data Spirit tidak ditemukan. Isi Life manual (tap teks Sisa Life)."
+                else { spiritCache = res; list = res }
+            } catch (e: Exception) { err = "Gagal memuat Spirit: ${e.message}" }
+            loading = false
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text("Pilih Spirit (Lv 0)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(list) { (n, life) ->
+                        Text("$n • Life $life", Modifier.fillMaxWidth().clickable { onPicked(n, life) }.padding(vertical = 10.dp))
+                        HorizontalDivider()
+                    }
+                }
+            }
+        },
+        confirmButton = {}, dismissButton = { TextButton(onDismiss) { Text("Tutup") } }
+    )
+}
+
+private var spiritCache: List<Pair<String, Int>>? = null
 
 @Composable
 private fun LogDialog(state: LifeState, onDismiss: () -> Unit) {
