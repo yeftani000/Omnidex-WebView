@@ -23,7 +23,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      # Android SDK is preinstalled on ubuntu-latest runners; just make sure licenses are accepted
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       # No gradle wrapper is committed, so use a pinned Gradle directly
       - uses: gradle/actions/setup-gradle@v4
