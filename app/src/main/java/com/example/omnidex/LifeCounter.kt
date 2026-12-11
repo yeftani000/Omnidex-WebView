@@ -2,9 +2,11 @@ package com.example.omnidex
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -21,6 +23,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -28,18 +33,23 @@ import org.json.JSONObject
 import kotlin.random.Random
 
 /**
- * Grand Archive champion tracker.
- * Rules basis (Comprehensive Rules, "Parts of a Card - Stats" and "Ending the Game"):
- *  - a champion's damage is cumulative, tracked with damage counters
- *  - Life is the printed stat of the TOP champion card of the lineage (leveling changes it, damage counters stay)
- *  - a player loses when their champion dies (damage >= life)
+ * Grand Archive champion tracker (damage-counter model).
+ *  - damage counters start at 0 and go up; the big number is the damage on the champion
+ *  - Life is the printed stat of the TOP champion card; remaining life = Life - damage
+ *  - when the level changes, Life is taken from the champion's card data (api.gatcg.com)
+ *  - the champion dies when damage >= Life
  */
+data class Counter(val name: String, val value: Int = 0)
+
 data class Champ(
     val name: String,
     val life: Int = 20,
     val damage: Int = 0,
     val level: Int = 0,
-    val enlighten: Int = 0,
+    val counters: List<Counter> = emptyList(),
+    val lineage: String? = null,                       // champion lineage, e.g. "Lorraine"
+    val levelOptions: Map<Int, List<Int>> = emptyMap(), // level -> possible Life values (from card data)
+    val counterHints: List<String> = emptyList()        // counter names found in this champion's card text
 ) {
     val remaining get() = life - damage
     val dead get() = life > 0 && damage >= life
@@ -48,40 +58,72 @@ data class Champ(
 data class LogEntry(val player: Int, val text: String, val before: Champ)
 
 private val PLAYER_COLORS = listOf(0xFF6FB6FF, 0xFFE8B84A, 0xFFFF6B8A, 0xFF5FD1C8)
+/** Special counters defined in the Comprehensive Rules (Game Mechanics - Counters). Damage is tracked separately. */
+private val OFFICIAL_COUNTERS = listOf("Buff", "Debuff", "Bulwark", "Durability", "Enlighten", "Level", "Omen", "Static", "Wither")
+private val HINT_STOPWORDS = setOf("a", "an", "the", "of", "each", "that", "those", "these", "any", "more", "no", "one", "fewer",
+    "additional", "this", "its", "n", "x", "y", "damage", "such", "other", "or", "and", "up", "remaining", "as", "many", "same",
+    "all", "with", "without", "your", "their", "his", "her", "it", "to", "from", "on", "if", "for", "per", "total", "extra", "new", "two", "three")
 
-class LifeState(private val ctx: android.content.Context) {
+/** Finds "<word> counter(s)" in card text, e.g. "quest counter", "sheen counters". */
+fun extractCounterNames(text: String): Set<String> =
+    Regex("""\b([A-Za-z][A-Za-z-]{2,})\s+counters?\b""", RegexOption.IGNORE_CASE).findAll(text)
+        .map { it.groupValues[1].lowercase() }.filter { it !in HINT_STOPWORDS }
+        .map { it.replaceFirstChar { c -> c.uppercase() } }.toSet()
+
+private fun Champ.toJson(): JSONObject {
+    val c = JSONArray(); counters.forEach { c.put(JSONObject().put("n", it.name).put("v", it.value)) }
+    val lo = JSONObject(); levelOptions.forEach { (k, v) -> lo.put(k.toString(), JSONArray(v)) }
+    return JSONObject().put("name", name).put("life", life).put("damage", damage).put("level", level)
+        .put("counters", c).put("lineage", lineage ?: JSONObject.NULL).put("lo", lo)
+        .put("hints", JSONArray(counterHints))
+}
+
+private fun champFromJson(o: JSONObject): Champ {
+    val counters = mutableListOf<Counter>()
+    o.optJSONArray("counters")?.objs()?.forEach { counters += Counter(it.optString("n"), it.optInt("v")) }
+    val lo = mutableMapOf<Int, List<Int>>()
+    o.optJSONObject("lo")?.let { j ->
+        j.keys().forEach { k ->
+            val a = j.optJSONArray(k) ?: return@forEach
+            lo[k.toInt()] = (0 until a.length()).map { a.getInt(it) }
+        }
+    }
+    return Champ(
+        o.getString("name"), o.getInt("life"), o.getInt("damage"), o.getInt("level"), counters,
+        if (o.isNull("lineage")) null else o.optString("lineage"), lo,
+        o.optJSONArray("hints")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+    )
+}
+
+class LifeState(ctx: android.content.Context) {
     private val prefs = ctx.getSharedPreferences("omnidex", 0)
     val players = mutableStateListOf<Champ>()
     val log = mutableStateListOf<LogEntry>()
 
     init {
-        val raw = prefs.getString("life_state", null)
-        if (raw != null) runCatching {
-            JSONArray(raw).objs().forEach {
-                players += Champ(it.getString("name"), it.getInt("life"), it.getInt("damage"), it.getInt("level"), it.getInt("enlighten"))
-            }
+        prefs.getString("life_state_v2", null)?.let { raw ->
+            runCatching { JSONArray(raw).objs().forEach { players += champFromJson(it) } }
         }
         if (players.isEmpty()) resetPlayers(2)
     }
 
     private fun save() {
-        val a = JSONArray()
-        players.forEach { a.put(JSONObject().put("name", it.name).put("life", it.life).put("damage", it.damage).put("level", it.level).put("enlighten", it.enlighten)) }
-        prefs.edit().putString("life_state", a.toString()).apply()
+        val a = JSONArray(); players.forEach { a.put(it.toJson()) }
+        prefs.edit().putString("life_state_v2", a.toString()).apply()
     }
 
     fun resetPlayers(n: Int) {
         val old = players.toList()
         players.clear(); log.clear()
-        repeat(n) { i -> players += Champ(old.getOrNull(i)?.name ?: "Player ${i + 1}", old.getOrNull(i)?.life ?: 20) }
+        repeat(n) { i -> players += old.getOrNull(i)?.copy(damage = 0, counters = emptyList()) ?: Champ("Player ${i + 1}") }
         save()
     }
 
-    /** New game: keep names + life stats of the starting champion, clear damage / level / counters. */
+    /** New game: damage and counters back to 0. Names, champion and level data stay. */
     fun newGame() {
         val old = players.toList()
         players.clear(); log.clear()
-        old.forEach { players += Champ(it.name, it.life) }
+        old.forEach { players += it.copy(damage = 0, counters = emptyList()) }
         save()
     }
 
@@ -125,13 +167,14 @@ fun LifeScreen() {
         }
 
         if (state.players.size == 2) {
+            // Player 1 at the bottom (facing you), Player 2 at the top (rotated for the opponent)
             Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerPanel(state, 0, Modifier.weight(1f).fillMaxWidth().rotate(180f))
-                PlayerPanel(state, 1, Modifier.weight(1f).fillMaxWidth())
+                PlayerPanel(state, 1, Modifier.weight(1f).fillMaxWidth().rotate(180f))
+                PlayerPanel(state, 0, Modifier.weight(1f).fillMaxWidth())
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.players.size) { i -> PlayerPanel(state, i, Modifier.fillMaxWidth().height(300.dp)) }
+                items(state.players.size) { i -> PlayerPanel(state, i, Modifier.fillMaxWidth().height(340.dp)) }
             }
         }
     }
@@ -139,7 +182,7 @@ fun LifeScreen() {
     if (confirmNew) AlertDialog(
         onDismissRequest = { confirmNew = false },
         title = { Text("Game baru?") },
-        text = { Text("Damage, level, dan counter direset. Nama dan Life awal tetap.") },
+        text = { Text("Damage dan semua counter direset ke 0. Nama, champion, dan level tetap.") },
         confirmButton = { TextButton({ state.newGame(); confirmNew = false }) { Text("Reset") } },
         dismissButton = { TextButton({ confirmNew = false }) { Text("Batal") } }
     )
@@ -151,17 +194,29 @@ fun LifeScreen() {
 fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
     val c = state.players[i]
     val accent = Color(PLAYER_COLORS[i % PLAYER_COLORS.size])
-    var pending by remember { mutableIntStateOf(0) }       // floating delta bubble
-    var dialog by remember { mutableStateOf<String?>(null) } // "name" | "life" | "level_up" | "level_down" | "search"
+    var pending by remember { mutableIntStateOf(0) }
+    var dialog by remember { mutableStateOf<String?>(null) }
     var levelTarget by remember { mutableIntStateOf(0) }
+    var counterIdx by remember { mutableIntStateOf(0) }
+    val maxLevel = maxOf(3, c.levelOptions.keys.maxOrNull() ?: 0)
 
     LaunchedEffect(pending) { if (pending != 0) { delay(1500); pending = 0 } }
 
-    fun hit(n: Int) { // n > 0 damage, n < 0 recover
-        state.update(i, if (n > 0) "${c.name}: damage $n" else "${c.name}: recover ${-n}") {
+    fun hit(n: Int) { // n > 0 add damage, n < 0 remove damage
+        if (n < 0 && c.damage == 0) return
+        state.update(i, if (n > 0) "${c.name}: +$n damage" else "${c.name}: −${-n} damage") {
             it.copy(damage = (it.damage + n).coerceAtLeast(0))
         }
-        pending += -n
+        pending += n
+    }
+
+    fun setLevel(target: Int, life: Int) {
+        state.update(i, "${c.name}: Lv ${c.level} → $target (Life $life)") { it.copy(level = target, life = life.coerceAtLeast(1)) }
+    }
+
+    fun changeLevel(target: Int) {
+        levelTarget = target
+        dialog = "level_choose"
     }
 
     Card(modifier, shape = RoundedCornerShape(20.dp),
@@ -169,61 +224,131 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
         colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.10f))) {
         Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleMedium, color = accent)
-                TextButton({ dialog = "search" }) { Text("Cari champion") }
+                Column(Modifier.weight(1f).clickable { dialog = "name" }) {
+                    Text(c.name, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
+                    Text(c.lineage?.let { "$it • Lv ${c.level}" } ?: "Champion belum dipilih",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                }
+                TextButton({ dialog = "champion" }) { Text("Pilih champion") }
             }
 
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
+                    Text(c.damage.toString(), fontSize = 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                     Text(
-                        if (c.dead) "KALAH" else c.remaining.toString(),
-                        fontSize = if (c.dead) 44.sp else 72.sp, fontWeight = FontWeight.Bold,
-                        color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
+                        if (c.dead) "KALAH • damage ≥ Life ${c.life}" else "Sisa Life ${c.remaining} / ${c.life}",
+                        Modifier.clickable { dialog = "life" },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
-                    Text("Damage ${c.damage} / Life ${c.life}", Modifier.clickable { dialog = "life" },
-                        style = MaterialTheme.typography.bodyMedium)
                 }
                 if (pending != 0) Text(if (pending > 0) "+$pending" else "$pending", Modifier.align(Alignment.CenterEnd),
-                    fontSize = 28.sp, color = if (pending > 0) Color(0xFF5FD1C8) else Color(0xFFFF6B8A))
+                    fontSize = 26.sp, color = if (pending > 0) Color(0xFFFF6B8A) else Color(0xFF5FD1C8))
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(5, 1, -1, -5).forEach { n ->
+                listOf(-5, -1, 1, 5).forEach { n ->
                     FilledTonalButton({ hit(n) }, Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
-                        Text(if (n > 0) "−$n" else "+${-n}", fontSize = 20.sp)
+                        Text(if (n > 0) "+$n" else "−${-n}", fontSize = 20.sp)
                     }
                 }
             }
-            Text("− = damage counter   + = recover", Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Stepper("Lv ${c.level}",
-                    onMinus = { if (c.level > 0) { levelTarget = c.level - 1; dialog = "level_down" } },
-                    onPlus = { if (c.level < 3) { levelTarget = c.level + 1; dialog = "level_up" } })
-                Stepper("Enlighten ${c.enlighten}",
-                    onMinus = { state.update(i, "${c.name}: enlighten −1") { it.copy(enlighten = (it.enlighten - 1).coerceAtLeast(0)) } },
-                    onPlus = { state.update(i, "${c.name}: enlighten +1") { it.copy(enlighten = it.enlighten + 1) } })
+                    onMinus = { if (c.level > 0) changeLevel(c.level - 1) },
+                    onPlus = { if (c.level < maxLevel) changeLevel(c.level + 1) })
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    c.counters.forEachIndexed { idx, ct ->
+                        CounterChip(ct,
+                            onMinus = { state.update(i, "${c.name}: ${ct.name} −1") { p -> p.withCounter(idx) { it.copy(value = (it.value - 1).coerceAtLeast(0)) } } },
+                            onPlus = { state.update(i, "${c.name}: ${ct.name} +1") { p -> p.withCounter(idx) { it.copy(value = it.value + 1) } } },
+                            onEdit = { counterIdx = idx; dialog = "counter_edit" })
+                    }
+                    AssistChip({ dialog = "counter_add" }, { Text("+ Counter") })
+                }
             }
         }
     }
 
     when (dialog) {
-        "name" -> TextDialog("Nama pemain", c.name, false, { dialog = null }) { v -> state.update(i, "Nama → $v") { it.copy(name = v.ifBlank { it.name }) }; dialog = null }
-        "life" -> TextDialog("Life stat champion (kartu teratas)", c.life.toString(), true, { dialog = null }) { v ->
+        "name" -> TextDialog("Nama pemain", c.name, false, { dialog = null }) { v ->
+            state.update(i, "Nama → $v") { it.copy(name = v.ifBlank { it.name }) }; dialog = null
+        }
+        "life" -> TextDialog("Life (kartu champion teratas)", c.life.toString(), true, { dialog = null }) { v ->
             v.toIntOrNull()?.let { n -> state.update(i, "${c.name}: Life → $n") { it.copy(life = n.coerceAtLeast(1)) } }; dialog = null
         }
-        "level_up", "level_down" -> TextDialog(
-            (if (dialog == "level_up") "Level up ke Lv $levelTarget" else "Delevel ke Lv $levelTarget") + " — Life stat kartu champion baru",
-            c.life.toString(), true, { dialog = null }
-        ) { v ->
-            v.toIntOrNull()?.let { n -> state.update(i, "${c.name}: Lv ${c.level} → $levelTarget (Life $n)") { it.copy(level = levelTarget, life = n.coerceAtLeast(1)) } }
+        "level_manual" -> TextDialog("Lv $levelTarget — masukkan Life champion (data kartu belum ada)", c.life.toString(), true, { dialog = null }) { v ->
+            v.toIntOrNull()?.let { setLevel(levelTarget, it) }; dialog = null
+        }
+        "level_choose" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("Level ${c.level} → $levelTarget") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val opts = c.levelOptions[levelTarget].orEmpty()
+                    if (c.lineage != null && opts.isNotEmpty()) {
+                        Text("Lineage ${c.lineage} (data kartu):", style = MaterialTheme.typography.labelMedium)
+                        opts.forEach { l ->
+                            Button({ setLevel(levelTarget, l); dialog = null }, Modifier.fillMaxWidth()) { Text("Lv $levelTarget • Life $l") }
+                        }
+                    } else if (c.lineage != null) {
+                        Text("Tidak ada data Lv $levelTarget untuk ${c.lineage}.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    OutlinedButton({ dialog = "champion_level" }, Modifier.fillMaxWidth()) { Text("Ganti champion (lineage lain)…") }
+                    TextButton({ dialog = "level_manual" }, Modifier.fillMaxWidth()) { Text("Isi Life manual") }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ dialog = null }) { Text("Batal") } }
+        )
+        "champion_level" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints ->
+            val life = options[levelTarget]?.firstOrNull()
+            if (life != null) {
+                state.update(i, "${c.name}: ganti champion → $lineage Lv $levelTarget (Life $life)") { p ->
+                    p.copy(lineage = lineage, levelOptions = options, counterHints = hints, level = levelTarget, life = life)
+                }
+                dialog = null
+            } else {
+                // new lineage has no data for that level -> store lineage, ask Life manually
+                state.update(i, "${c.name}: ganti champion → $lineage") { p -> p.copy(lineage = lineage, levelOptions = options, counterHints = hints) }
+                dialog = "level_manual"
+            }
+        }
+        "champion" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints ->
+            state.update(i, "${c.name}: champion $lineage") { p ->
+                // keep the current level; take Life for it from the card data when available
+                val life = options[p.level]?.firstOrNull() ?: p.life
+                p.copy(lineage = lineage, levelOptions = options, counterHints = hints, life = life)
+            }
             dialog = null
         }
-        "search" -> ChampionSearchDialog({ dialog = null }) { name, life, lvl ->
-            state.update(i, "${c.name}: $name Lv$lvl (Life $life)") { it.copy(name = if (it.name.startsWith("Player")) name else it.name, life = life, level = lvl ?: it.level) }
-            dialog = null
+        "counter_add" -> CounterAddDialog(c.counterHints, state.players.flatMap { p -> p.counters.map { it.name } }, { dialog = null }) { n ->
+            state.update(i, "${c.name}: counter $n") { it.copy(counters = it.counters + Counter(n)) }; dialog = null
+        }
+        "counter_edit" -> {
+            val ct = c.counters.getOrNull(counterIdx)
+            if (ct == null) dialog = null
+            else CounterEditDialog(ct, { dialog = null },
+                onRename = { n -> state.update(i, "${c.name}: ${ct.name} → $n") { p -> p.withCounter(counterIdx) { it.copy(name = n) } }; dialog = null },
+                onDelete = { state.update(i, "${c.name}: hapus counter ${ct.name}") { p -> p.copy(counters = p.counters.filterIndexed { x, _ -> x != counterIdx }) }; dialog = null })
+        }
+    }
+}
+
+private fun Champ.withCounter(idx: Int, f: (Counter) -> Counter) =
+    copy(counters = counters.mapIndexed { x, c -> if (x == idx) f(c) else c })
+
+@Composable
+private fun CounterChip(ct: Counter, onMinus: () -> Unit, onPlus: () -> Unit, onEdit: () -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onMinus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("−") }
+            Text("${ct.name} ${ct.value}", Modifier.clickable(onClick = onEdit), style = MaterialTheme.typography.labelLarge)
+            TextButton(onPlus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("+") }
         }
     }
 }
@@ -231,9 +356,9 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
 @Composable
 private fun Stepper(label: String, onMinus: () -> Unit, onPlus: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onMinus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(36.dp)) { Text("−") }
-        Text(label, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onPlus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(36.dp)) { Text("+") }
+        OutlinedButton(onMinus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp)) { Text("−") }
+        Text(label, Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(onPlus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp)) { Text("+") }
     }
 }
 
@@ -252,42 +377,109 @@ private fun TextDialog(title: String, initial: String, numeric: Boolean, onDismi
 }
 
 @Composable
-private fun ChampionSearchDialog(onDismiss: () -> Unit, onPick: (String, Int, Int?) -> Unit) {
+private fun CounterAddDialog(hints: List<String>, used: List<String>, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    var v by remember { mutableStateOf("") }
+    val fromChampion = hints.distinct()
+    val official = OFFICIAL_COUNTERS.filter { it !in fromChampion }
+    val others = used.distinct().filter { u -> u !in fromChampion && official.none { it.equals(u, true) } }
+    @Composable
+    fun group(title: String, items: List<String>) {
+        if (items.isEmpty()) return
+        Text(title, style = MaterialTheme.typography.labelMedium)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items.forEach { s -> AssistChip({ onOk(s) }, { Text(s) }) }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text("Tambah counter") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                group("Dari kartu champion (tap untuk tambah)", fromChampion)
+                group("Counter resmi (Comprehensive Rules)", official)
+                group("Sudah dipakai di game ini", others)
+                OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Atau ketik nama counter lain") })
+            }
+        },
+        confirmButton = { TextButton({ if (v.isNotBlank()) onOk(v.trim()) }) { Text("Tambah") } },
+        dismissButton = { TextButton(onDismiss) { Text("Batal") } }
+    )
+}
+
+@Composable
+private fun CounterEditDialog(ct: Counter, onDismiss: () -> Unit, onRename: (String) -> Unit, onDelete: () -> Unit) {
+    var v by remember { mutableStateOf(ct.name) }
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text("Counter: ${ct.name}") },
+        text = { OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Nama") }) },
+        confirmButton = { TextButton({ if (v.isNotBlank()) onRename(v.trim()) }) { Text("Simpan") } },
+        dismissButton = { TextButton(onDelete) { Text("Hapus", color = MaterialTheme.colorScheme.error) } }
+    )
+}
+
+private var lineageCache: List<JSONObject>? = null
+
+private fun JSONObject.intStat(key: String): Int? = when (val v = opt(key)) {
+    is Number -> v.toInt()
+    is String -> v.toIntOrNull()
+    is JSONObject -> (v.opt("value") as? Number)?.toInt() ?: v.optString("value").toIntOrNull()
+    else -> null
+}
+
+/** Pick a champion lineage; fetches each card to build level -> Life from the real card data. */
+@Composable
+private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int, List<Int>>, List<String>) -> Unit) {
     val scope = rememberCoroutineScope()
     var q by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(lineageCache ?: emptyList()) }
+    var loading by remember { mutableStateOf(lineageCache == null) }
     var err by remember { mutableStateOf<String?>(null) }
-    var res by remember { mutableStateOf<List<Triple<String, Int, Int?>>>(emptyList()) }
 
-    fun go() {
-        if (q.isBlank()) return
+    LaunchedEffect(Unit) {
+        if (lineageCache == null) {
+            try { lineageCache = Api.championLineages().sortedBy { it.optString("name") }; all = lineageCache!! }
+            catch (e: Exception) { err = "Gagal memuat daftar champion: ${e.message}" }
+            loading = false
+        }
+    }
+
+    fun pick(lin: JSONObject) {
         scope.launch {
             loading = true; err = null
             try {
-                res = Api.cardSearch(q.trim())
-                    .filter { !it.isNull("life") && it.optInt("life", 0) > 0 }
-                    .map { Triple(it.optString("name"), it.optInt("life"), if (it.isNull("level")) null else it.optInt("level")) }
-                    .distinct()
-                if (res.isEmpty()) err = "Tidak ada champion/ally dengan Life ditemukan."
+                val cards = lin.optJSONArray("cards")?.objs().orEmpty()
+                val details = coroutineScope {
+                    cards.map { c -> async { runCatching { Api.cardBySlug(c.getString("slug")) }.getOrNull() } }.awaitAll()
+                }.filterNotNull()
+                val opts = mutableMapOf<Int, MutableList<Int>>()
+                val hints = sortedSetOf<String>()
+                for (d in details) {
+                    hints += extractCounterNames(d.optString("effect_raw") + " " + d.optString("effect"))
+                    val t = d.optJSONArray("types")
+                    val isChamp = t == null || t.length() == 0 || (0 until t.length()).any { t.optString(it).equals("CHAMPION", true) }
+                    val lvl = d.intStat("level"); val life = d.intStat("life")
+                    if (isChamp && lvl != null && life != null && life > 0) {
+                        val l = opts.getOrPut(lvl) { mutableListOf() }
+                        if (life !in l) l += life
+                    }
+                }
+                if (opts.isEmpty()) err = "Data Life tidak ditemukan untuk ${lin.optString("name")}."
+                else onPicked(lin.optString("name"), opts.mapValues { it.value.sorted() }, hints.toList())
             } catch (e: Exception) { err = e.message ?: "Error" }
             loading = false
         }
     }
 
+    val shown = remember(q, all) { all.filter { q.isBlank() || it.optString("name").contains(q, true) } }
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Cari kartu (isi Life otomatis)") },
+        onDismissRequest = onDismiss, title = { Text("Pilih champion") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(q, { q = it }, Modifier.weight(1f), singleLine = true, label = { Text("Nama, mis. Lorraine") })
-                    Button({ go() }, Modifier.align(Alignment.CenterVertically)) { Text("Cari") }
-                }
+                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Cari, mis. Lorraine / Merlin") })
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                LazyColumn(Modifier.heightIn(max = 280.dp)) {
-                    items(res) { (n, life, lvl) ->
-                        Text("$n${lvl?.let { " — Lv $it" } ?: ""} • Life $life",
-                            Modifier.fillMaxWidth().clickable { onPick(n, life, lvl) }.padding(vertical = 8.dp))
+                LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                    items(shown) { lin ->
+                        Text(lin.optString("name"), Modifier.fillMaxWidth().clickable(enabled = !loading) { pick(lin) }.padding(vertical = 10.dp))
                         HorizontalDivider()
                     }
                 }

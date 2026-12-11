@@ -5,8 +5,8 @@ Wrapper app for **omni.gatcg.com** plus native Grand Archive tools.
 | Tab | What it does |
 |---|---|
 | **Omnidex** | WebView of omni.gatcg.com. Cookies persist, popup sign-in windows, file upload, store-locator GPS, external links open in Chrome Custom Tabs. |
-| **Tools** | The original native features: Profile (scores/emblems), Events (info, players, standings, pairings, decklists), Deck validator. Browsing an `/events/<id>` page in the Omnidex tab shows a shortcut chip into Events. |
-| **Life** | Champion tracker: Life stat, damage counters, remaining life, Lv 0–3 (re-enter Life stat on level change), Enlighten counter, undo/history, D6 / coin / random first player, 2–4 players, state saved. "Cari champion" fills Life from api.gatcg.com. |
+| **Tools** | The original native features: Profile (scores/emblems), Events (info, players, standings, pairings, decklists), Deck validator. IDs are read from the Omnidex WebView ("Ambil ID dari Omnidex"): current page URL, links, and the logged-in account's storage. |
+| **Life** | Damage-counter tracker (starts at 0, shows remaining Life), generic named counters (Sheen, Preparation, Static, ...), Lv stepper that sets Life from champion card data (api.gatcg.com), undo/history, D6/coin/random first player, 2–4 players. Player 1 is at the bottom in 2P. |
 | **Rules** | Live from rules.gatcg.com (the page linked from gatcg.com/article/rules): table of contents, changelog/rulings, full-text search, offline download, auto-refresh when the changelog's newest entry changes. |
 
 ## Build with GitHub

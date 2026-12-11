@@ -34,6 +34,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 
 const val OMNI_HOME = "https://omni.gatcg.com/"
 
@@ -65,6 +68,26 @@ fun openCustomTab(activity: Activity, url: String) {
 /** Remove the "; wv" and "Version/x.y" tokens so the UA looks like Chrome Mobile. */
 private fun chromeLikeUa(ua: String) = ua.replace("; wv", "").replace(Regex(" Version/\\d+(\\.\\d+)*"), "")
 
+data class IdCand(val id: String, val src: String)
+data class OmniIds(
+    val events: List<IdCand> = emptyList(),
+    val players: List<IdCand> = emptyList(),
+    val lastEvent: String? = null,
+    val lastPlayer: String? = null,
+)
+
+private const val SCAN_JS = """(function(){var r={ev:[],evLinks:[],pl:[],plLinks:[],mine:[]};
+function add(a,v){v=String(v);if(/^[0-9]{1,9}$/.test(v)&&a.indexOf(v)<0&&a.length<12)a.push(v)}
+var reE=/\/events?\/([0-9]+)/i,reP=/\/(?:players?|profiles?|users?|members?)\/([0-9]+)/i,m;
+m=location.pathname.match(reE);if(m)add(r.ev,m[1]);
+m=location.pathname.match(reP);if(m)add(r.pl,m[1]);
+m=location.search.match(/[?&](?:event|eventId|event_id)=([0-9]+)/i);if(m)add(r.ev,m[1]);
+m=location.search.match(/[?&](?:player|playerId|player_id)=([0-9]+)/i);if(m)add(r.pl,m[1]);
+try{var lk=document.querySelectorAll('a[href]');for(var i=0;i<lk.length&&i<400;i++){var h=lk[i].getAttribute('href')||'';m=h.match(reE);if(m)add(r.evLinks,m[1]);m=h.match(reP);if(m)add(r.plLinks,m[1]);}}catch(e){}
+function walk(o,d){if(!o||d>5||typeof o!=='object')return;for(var k in o){var v=o[k];if(/^(player_?id|omnidex_?id|user_?id)$/i.test(k)&&(typeof v==='number'||typeof v==='string'))add(r.mine,v);if(v&&typeof v==='object')walk(v,d+1);}}
+try{[localStorage,sessionStorage].forEach(function(s){for(var i=0;i<s.length;i++){var v=s.getItem(s.key(i));try{walk(JSON.parse(v),0)}catch(e){}}})}catch(e){}
+return JSON.stringify(r)})()"""
+
 class OmniWeb(
     private val activity: Activity,
     private val pickFile: (Intent) -> Boolean,
@@ -79,6 +102,8 @@ class OmniWeb(
     val popup = mutableStateOf<WebView?>(null)
     val loginBlocked = mutableStateOf(false)
     val compatLogin = mutableStateOf(prefs.getBoolean("compat_login", true))
+    val ids = mutableStateOf(OmniIds())
+    private val scanRunnable = Runnable { scanIds() }
 
     var fileCb: ValueCallback<Array<Uri>>? = null
     private var geoPending: Pair<String, GeolocationPermissions.Callback>? = null
@@ -96,6 +121,37 @@ class OmniWeb(
     fun destroy() { closePopup(); webView.destroy() }
 
     fun loadUrl(url: String) { webView.loadUrl(url) }
+
+    /** Reads Player/Event IDs from the current page (URL, links, and the logged-in account's storage). */
+    fun scanIds(done: ((OmniIds) -> Unit)? = null) {
+        webView.evaluateJavascript(SCAN_JS) { raw ->
+            val p = parseScan(raw)
+            val old = ids.value
+            val nv = OmniIds(
+                p.events, p.players,
+                lastEvent = p.events.firstOrNull { it.src == "halaman ini" }?.id ?: old.lastEvent,
+                lastPlayer = p.players.firstOrNull { it.src == "akun login" }?.id
+                    ?: p.players.firstOrNull { it.src == "halaman ini" }?.id ?: old.lastPlayer
+            )
+            ids.value = nv
+            done?.invoke(nv)
+        }
+    }
+
+    private fun scheduleScan() { main.removeCallbacks(scanRunnable); main.postDelayed(scanRunnable, 900) }
+
+    private fun parseScan(raw: String?): OmniIds {
+        return try {
+            val str = JSONTokener(raw ?: "null").nextValue() as? String ?: return OmniIds()
+            val o = JSONObject(str)
+            fun list(a: JSONArray?, src: String) = (0 until (a?.length() ?: 0)).map { IdCand(a!!.optString(it), src) }
+            OmniIds(
+                events = (list(o.optJSONArray("ev"), "halaman ini") + list(o.optJSONArray("evLinks"), "link di halaman")).distinctBy { it.id },
+                players = (list(o.optJSONArray("pl"), "halaman ini") + list(o.optJSONArray("mine"), "akun login") +
+                    list(o.optJSONArray("plLinks"), "link di halaman")).distinctBy { it.id }
+            )
+        } catch (e: Exception) { OmniIds() }
+    }
 
     fun setCompat(on: Boolean) {
         compatLogin.value = on
@@ -206,11 +262,11 @@ class OmniWeb(
 
             override fun onPageFinished(view: WebView, url: String) {
                 CookieManager.getInstance().flush()
-                if (!isPopup) canGoBack.value = view.canGoBack()
+                if (!isPopup) { canGoBack.value = view.canGoBack(); scheduleScan() }
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                if (!isPopup) { currentUrl.value = url; canGoBack.value = view.canGoBack() }
+                if (!isPopup) { currentUrl.value = url; canGoBack.value = view.canGoBack(); scheduleScan() }
                 checkBlocked(url)
             }
         }
@@ -261,7 +317,7 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
 
     BackHandler(enabled = popup != null || web.canGoBack.value) { web.goBack() }
 
-    val eventId = remember(url) { Regex("""omni\.gatcg\.com/events?/(\d+)""").find(url)?.groupValues?.get(1) }
+    val eventId = web.ids.value.events.firstOrNull { it.src == "halaman ini" }?.id
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -334,6 +390,39 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
                     }
                     OutlinedButton({ web.clearSession(); showSettings = false }, Modifier.fillMaxWidth()) {
                         Text("Logout / hapus cookie")
+                    }
+                }
+            }
+        )
+    }
+}
+
+
+/** Button + dialog to pick Player / Event IDs detected from the Omnidex WebView. */
+@Composable
+fun OmniIdButton(omni: OmniWeb, showPlayers: Boolean, onPlayer: (String) -> Unit, onEvent: (String) -> Unit) {
+    var found by remember { mutableStateOf<OmniIds?>(null) }
+    OutlinedButton({ omni.scanIds { found = it } }, Modifier.fillMaxWidth()) { Text("Ambil ID dari Omnidex") }
+    found?.let { f ->
+        AlertDialog(
+            onDismissRequest = { found = null },
+            title = { Text("ID dari tab Omnidex") },
+            confirmButton = { TextButton({ found = null }) { Text("Selesai") } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val none = f.events.isEmpty() && (!showPlayers || f.players.isEmpty())
+                    if (none) Text("Belum ada ID ditemukan. Buka halaman profil atau event di tab Omnidex (dan login), lalu coba lagi.")
+                    if (showPlayers && f.players.isNotEmpty()) {
+                        Text("Player ID", style = MaterialTheme.typography.titleSmall)
+                        f.players.forEach { c ->
+                            TextButton({ onPlayer(c.id) }, Modifier.fillMaxWidth()) { Text("#${c.id}  (${c.src})") }
+                        }
+                    }
+                    if (f.events.isNotEmpty()) {
+                        Text("Event ID", style = MaterialTheme.typography.titleSmall)
+                        f.events.forEach { c ->
+                            TextButton({ onEvent(c.id) }, Modifier.fillMaxWidth()) { Text("#${c.id}  (${c.src})") }
+                        }
                     }
                 }
             }

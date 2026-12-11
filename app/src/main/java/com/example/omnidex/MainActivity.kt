@@ -86,7 +86,7 @@ fun App(omni: OmniWeb) {
         Box(Modifier.padding(pad)) {
             when (tab) {
                 0 -> OmniScreen(omni) { id -> pendingEvent = id; tab = 1 }
-                1 -> ToolsScreen(pendingEvent) { pendingEvent = null }
+                1 -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
                 2 -> LifeScreen()
                 else -> RulesScreen()
             }
@@ -96,7 +96,7 @@ fun App(omni: OmniWeb) {
 
 /** The original native features: Profile, Events, Deck validator. */
 @Composable
-fun ToolsScreen(pendingEvent: String?, onEventConsumed: () -> Unit) {
+fun ToolsScreen(omni: OmniWeb, pendingEvent: String?, onEventConsumed: () -> Unit) {
     var sub by remember { mutableIntStateOf(if (pendingEvent != null) 1 else 0) }
     LaunchedEffect(pendingEvent) { if (pendingEvent != null) sub = 1 }
     Column(Modifier.statusBarsPadding()) {
@@ -105,8 +105,8 @@ fun ToolsScreen(pendingEvent: String?, onEventConsumed: () -> Unit) {
         }
         Box(Modifier.padding(12.dp)) {
             when (sub) {
-                0 -> ProfileScreen()
-                1 -> EventScreen(pendingEvent, onEventConsumed)
+                0 -> ProfileScreen(omni)
+                1 -> EventScreen(omni, pendingEvent, onEventConsumed)
                 else -> ValidatorScreen()
             }
         }

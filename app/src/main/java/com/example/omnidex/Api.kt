@@ -27,18 +27,13 @@ object Api {
     suspend fun obj(path: String) = JSONObject(call(Request.Builder().url("$BASE$path").build()))
     suspend fun arr(path: String) = JSONArray(call(Request.Builder().url("$BASE$path").build()))
 
-    /** Public Grand Archive card API (api.gatcg.com/cards/search). Used to look up champion Life by name. */
-    suspend fun cardSearch(name: String): List<JSONObject> = withContext(Dispatchers.IO) {
-        val url = okhttp3.HttpUrl.Builder().scheme("https").host("api.gatcg.com").addPathSegments("cards/search")
-            .addQueryParameter("name", name).build()
-        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) throw Exception("HTTP ${r.code}")
-            val body = r.body?.string().orEmpty()
-            val root = body.trim()
-            val arr = if (root.startsWith("[")) JSONArray(root) else JSONObject(root).optJSONArray("data") ?: JSONArray()
-            arr.objs()
-        }
-    }
+    /** GET /champions/?cards=all -> [{name, cards:[{uuid,name,slug,is_default}]}] */
+    suspend fun championLineages(): List<JSONObject> =
+        JSONArray(call(Request.Builder().url("https://api.gatcg.com/champions/?cards=all").build())).objs()
+
+    /** GET /cards/{slug} (full card incl. level + life). */
+    suspend fun cardBySlug(slug: String): JSONObject =
+        JSONObject(call(Request.Builder().url("https://api.gatcg.com/cards/$slug").build()))
 
     suspend fun validate(raw: String, format: String): JSONObject {
         val json = JSONObject().put("raw", raw).put("format", format).toString()

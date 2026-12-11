@@ -64,7 +64,7 @@ class EventData(
 )
 
 @Composable
-fun ProfileScreen() {
+fun ProfileScreen(omni: OmniWeb) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("omnidex", 0) }
     val scope = rememberCoroutineScope()
@@ -95,6 +95,12 @@ fun ProfileScreen() {
         }
     }
     LaunchedEffect(Unit) { if (pid.isNotEmpty() && eid.isNotEmpty()) load() }
+    // auto-fill empty fields with IDs detected from the Omnidex WebView
+    val seen = omni.ids.value
+    LaunchedEffect(seen.lastPlayer, seen.lastEvent) {
+        if (pid.isBlank()) seen.lastPlayer?.let { pid = it }
+        if (eid.isBlank()) seen.lastEvent?.let { eid = it }
+    }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -104,6 +110,7 @@ fun ProfileScreen() {
                 OutlinedTextField(eid, { eid = it }, Modifier.weight(1f), label = { Text("Event ID") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
+            OmniIdButton(omni, true, { pid = it }, { eid = it })
             Button({ load() }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Muat profil") }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -170,7 +177,7 @@ fun SeasonBanner(s: JSONObject) {
 }
 
 @Composable
-fun EventScreen(initialId: String? = null, onConsumed: () -> Unit = {}) {
+fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var id by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -207,6 +214,7 @@ fun EventScreen(initialId: String? = null, onConsumed: () -> Unit = {}) {
                 singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             Button({ load() }, Modifier.align(Alignment.CenterVertically)) { Text("Cari") }
         }
+        OmniIdButton(omni, false, {}, { id = it; load(it) })
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         data?.let { d ->
