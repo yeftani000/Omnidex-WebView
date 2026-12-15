@@ -1,0 +1,298 @@
+package com.example.omnidex
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val API_BASE = "https://api.gatcg.com"
+
+// ---- session caches
+private var setsCache: List<JSONObject>? = null
+private var optionsCache: JSONObject? = null
+
+// ---- helpers over the card JSON
+private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
+private fun JSONObject.num(key: String): Int? = when (val v = opt(key)) {
+    is Number -> v.toInt()
+    is String -> v.toIntOrNull()
+    else -> null
+}
+private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
+private fun String.pretty() = lowercase().replaceFirstChar { it.uppercase() }
+private fun imgUrl(path: String?): String? = path?.takeIf { it.isNotBlank() }?.let { if (it.startsWith("http")) it else API_BASE + it }
+
+private fun JSONObject.thumb(): String? =
+    imgUrl(optJSONArray("result_editions")?.optJSONObject(0)?.str("image")
+        ?: optJSONArray("editions")?.optJSONObject(0)?.str("image"))
+
+private fun JSONObject.typeLine(): String =
+    (optJSONArray("types").strings() + optJSONArray("subtypes").strings() + optJSONArray("classes").strings())
+        .joinToString(" • ") { it.pretty() }
+
+private fun JSONObject.elementsLine(): String = optJSONArray("elements").strings().joinToString("/") { it.pretty() }
+
+private fun JSONObject.statLine(): String {
+    val parts = mutableListOf<String>()
+    optJSONObject("cost")?.let { c ->
+        val t = c.optString("type")
+        if (t.isNotBlank() && t != "none") parts += "${t.pretty()} ${c.str("value").ifBlank { "?" }}"
+    }
+    num("level")?.let { parts += "Lv $it" }
+    num("life")?.let { parts += "Life $it" }
+    num("power")?.let { parts += "Power $it" }
+    num("durability")?.let { parts += "Dur $it" }
+    if (!isNull("speed") && has("speed")) (opt("speed") as? Boolean)?.let { parts += if (it) "Fast" else "Slow" }
+    return parts.joinToString(" • ")
+}
+
+/** Card search powered by api.gatcg.com (/cards/search, /featured-sets, /option/search). */
+@Composable
+fun CardsScreen() {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var setSel by remember { mutableStateOf<String?>(null) }     // featured set uuid
+    var typeSel by remember { mutableStateOf<String?>(null) }
+    var elementSel by remember { mutableStateOf<String?>(null) }
+    var classSel by remember { mutableStateOf<String?>(null) }
+
+    var sets by remember { mutableStateOf(setsCache ?: emptyList()) }
+    var options by remember { mutableStateOf(optionsCache) }
+
+    val results = remember { mutableStateListOf<JSONObject>() }
+    var page by remember { mutableIntStateOf(1) }
+    var hasMore by remember { mutableStateOf(false) }
+    var total by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var detail by remember { mutableStateOf<JSONObject?>(null) }
+    var gen by remember { mutableIntStateOf(0) }          // invalidates in-flight requests when filters change
+    var cacheInfo by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        if (setsCache == null) runCatching { Api.featuredSets() }.onSuccess { setsCache = it; sets = it }
+        if (optionsCache == null) runCatching { Api.cardOptions() }.onSuccess { optionsCache = it; options = it }
+    }
+
+    suspend fun fetch(p: Int) {
+        val myGen = gen
+        loading = true; error = null
+        try {
+            val params = mutableListOf("page" to p.toString(), "page_size" to "30", "sort" to "name")
+            if (query.isNotBlank()) params += "name" to query.trim()
+            setSel?.let { id ->
+                sets.firstOrNull { it.optString("uuid") == id }?.optJSONArray("sets")?.objs()
+                    ?.forEach { s -> params += "prefix" to s.optString("prefix") }
+            }
+            typeSel?.let { params += "type" to it }
+            elementSel?.let { params += "element" to it }
+            classSel?.let { params += "class" to it }
+            val root = Api.cardsPage(params)
+            if (myGen != gen) return
+            if (p == 1) results.clear()
+            results.addAll(root.optJSONArray("data")?.objs().orEmpty())
+            page = p
+            hasMore = root.optBoolean("has_more", false)
+            total = root.optInt("total_cards", results.size)
+        } catch (e: Exception) {
+            if (myGen == gen) error = "Gagal memuat kartu: ${e.message}"
+        }
+        if (myGen == gen) loading = false
+    }
+
+    // debounce: re-search whenever the query or a filter changes
+    LaunchedEffect(query, setSel, typeSel, elementSel, classSel) {
+        gen++
+        results.clear(); hasMore = false; total = 0; error = null; loading = true   // skeletons show immediately
+        delay(350)
+        fetch(1)
+    }
+
+    // endless scroll: when the last visible item is within 6 of the end, load the next page
+    LaunchedEffect(listState, hasMore, loading, gen) {
+        snapshotFlow { (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to listState.layoutInfo.totalItemsCount }
+            .collect { (last, count) ->
+                if (hasMore && !loading && error == null && results.isNotEmpty() && last >= count - 6) fetch(page + 1)
+            }
+    }
+
+    fun opts(key: String): List<Pair<String, String>> =
+        options?.optJSONArray(key)?.objs().orEmpty().map { it.optString("text", it.optString("value")) to it.opt("value").toString() }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp)) {
+        OutlinedTextField(
+            query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
+            label = { Text("Cari kartu (nama)") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Filled.Close, "Hapus") } }
+        )
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterMenu("Set", setSel,
+                sets.map { it.optString("name") to it.optString("uuid") }) { setSel = it }
+            FilterMenu("Tipe", typeSel, opts("type")) { typeSel = it }
+            FilterMenu("Elemen", elementSel, opts("element")) { elementSel = it }
+            FilterMenu("Class", classSel, opts("class")) { classSel = it }
+            val info = remember(cacheInfo, results.size) { ThumbCache.count() to ThumbCache.sizeBytes() / 1024 }
+            AssistChip({ ThumbCache.clear(); cacheInfo++ }, { Text("Cache ${info.first} gbr • ${info.second} KB (hapus)") })
+            if (setSel != null || typeSel != null || elementSel != null || classSel != null)
+                AssistChip({ setSel = null; typeSel = null; elementSel = null; classSel = null }, { Text("Reset filter") })
+        }
+        error?.let {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                TextButton({ scope.launch { fetch(if (results.isEmpty()) 1 else page + 1) } }) { Text("Coba lagi") }
+            }
+        }
+        if (!loading && error == null) Text("${results.size} / $total kartu", style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+
+        LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(results) { c -> CardRow(c) { detail = c } }
+            // skeleton rows: first load (8) or while fetching the next page (3)
+            if (loading) items(if (results.isEmpty()) 8 else 3) { Column { CardRowSkeleton(); HorizontalDivider() } }
+            if (!loading && !hasMore && results.isNotEmpty()) item {
+                Text("Semua kartu sudah dimuat.", Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.labelMedium)
+            }
+            if (!loading && results.isEmpty() && error == null) item {
+                Text("Tidak ada kartu ditemukan.", Modifier.padding(16.dp))
+            }
+        }
+    }
+
+    detail?.let { CardDetail(it, options) { detail = null } }
+}
+
+@Composable
+private fun FilterMenu(label: String, selected: String?, options: List<Pair<String, String>>, onPick: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selected != null, onClick = { open = true },
+            label = { Text(options.firstOrNull { it.second == selected }?.first ?: label, maxLines = 1) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) }
+        )
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Semua") }, { onPick(null); open = false })
+            options.forEach { (t, v) -> DropdownMenuItem({ Text(t) }, { onPick(v); open = false }) }
+        }
+    }
+}
+
+@Composable
+private fun CardRow(c: JSONObject, onClick: () -> Unit) {
+    Column {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CachedThumb(c.thumb(), Modifier.width(64.dp).height(90.dp))
+        Column(Modifier.weight(1f)) {
+            Text(c.optString("name"), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(listOf(c.typeLine(), c.elementsLine()).filter { it.isNotBlank() }.joinToString(" • "),
+                style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            Text(c.statLine(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            Text(c.str("effect_raw").replace("\n", " "), style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        }
+    }
+    HorizontalDivider()
+    }
+}
+
+@Composable
+private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Unit) {
+    val editions = (c.optJSONArray("result_editions") ?: c.optJSONArray("editions"))?.objs().orEmpty()
+    var edIdx by remember(c) { mutableIntStateOf(0) }
+    val rarity = remember(options) {
+        options?.optJSONArray("rarity")?.objs().orEmpty().associate { it.optInt("value") to it.optString("display", it.optString("text")) }
+    }
+    val image = imgUrl(editions.getOrNull(edIdx)?.str("image"))
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+                    IconButton(onDismiss) { Icon(Icons.Filled.ArrowBack, "Tutup") }
+                    Text(c.optString("name"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AsyncImage(model = image, contentDescription = c.optString("name"),
+                        modifier = Modifier.fillMaxWidth().height(380.dp), contentScale = ContentScale.Fit)
+
+                    Text(listOf(c.typeLine(), c.elementsLine()).filter { it.isNotBlank() }.joinToString(" • "), style = MaterialTheme.typography.bodyMedium)
+                    Text(c.statLine(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+
+                    val effect = c.str("effect_raw")
+                    if (effect.isNotBlank()) Text(effect, style = MaterialTheme.typography.bodyMedium)
+                    val flavor = c.str("flavor")
+                    if (flavor.isNotBlank()) Text(flavor, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodySmall)
+
+                    val rules = c.optJSONArray("rule")?.objs().orEmpty()
+                    if (rules.isNotEmpty()) {
+                        Text("Ruling / Errata", style = MaterialTheme.typography.titleSmall)
+                        rules.forEach { r ->
+                            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                                Column(Modifier.padding(10.dp)) {
+                                    val t = r.str("title")
+                                    if (t.isNotBlank()) Text(t, fontWeight = FontWeight.SemiBold)
+                                    Text(r.str("description"), style = MaterialTheme.typography.bodySmall)
+                                    Text(r.str("date_added"), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+
+                    c.optJSONObject("legality")?.let { lg ->
+                        val items = lg.keys().asSequence().map { k -> "${k.pretty()}: limit ${lg.opt(k)}" }.toList()
+                        if (items.isNotEmpty()) {
+                            Text("Legalitas", style = MaterialTheme.typography.titleSmall)
+                            Text(items.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    if (editions.isNotEmpty()) {
+                        Text("Edisi (ketuk untuk ganti gambar)", style = MaterialTheme.typography.titleSmall)
+                        editions.forEachIndexed { i, e ->
+                            val s = e.optJSONObject("set")
+                            val rr = rarity[e.optInt("rarity", -1)] ?: ""
+                            Column(Modifier.fillMaxWidth().clickable { edIdx = i }.padding(vertical = 4.dp)) {
+                                Text("${s?.optString("prefix") ?: ""} ${e.optString("collector_number")}  $rr".trim(),
+                                    fontWeight = if (i == edIdx) FontWeight.Bold else FontWeight.Normal)
+                                Text(listOfNotNull(s?.optString("name"), e.str("illustrator").takeIf { it.isNotBlank() }?.let { "Art: $it" })
+                                    .joinToString(" • "), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+
+                    val refs = c.optJSONArray("references")?.objs().orEmpty()
+                    if (refs.isNotEmpty()) {
+                        Text("Terkait", style = MaterialTheme.typography.titleSmall)
+                        Text(refs.joinToString(", ") { "${it.optString("name")} (${it.optString("kind").pretty()})" }, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}

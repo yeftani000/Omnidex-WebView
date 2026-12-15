@@ -1,6 +1,7 @@
 package com.example.omnidex
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -52,8 +53,12 @@ data class Champ(
     val counterHints: List<String> = emptyList(),       // counter names found in this champion's card text
     val lifeMod: Int = 0,                               // +/- Life from effects (e.g. Exia, Jin, Dante)
     val spirit: String? = null,                         // Level 0 Spirit champion card
-    val spiritLife: Int? = null
+    val spiritLife: Int? = null,
+    val spiritImage: String? = null,                    // card image URLs (for the panel background)
+    val levelImages: Map<Int, String> = emptyMap()      // champion card image per level (from card data)
 ) {
+    /** Image of the card that is "on top" now: Spirit at Lv 0, otherwise the champion card of this level. */
+    val activeImage: String? get() = if (level == 0) spiritImage ?: levelImages[0] else levelImages[level] ?: spiritImage
     val maxLife get() = life + lifeMod
     val remaining get() = maxLife - damage
     val dead get() = maxLife > 0 && damage >= maxLife
@@ -84,6 +89,8 @@ private fun Champ.toJson(): JSONObject {
         .put("counters", c).put("lineage", lineage ?: JSONObject.NULL).put("lo", lo)
         .put("hints", JSONArray(counterHints)).put("mod", lifeMod)
         .put("spirit", spirit ?: JSONObject.NULL).put("sl", spiritLife ?: JSONObject.NULL)
+        .put("si", spiritImage ?: JSONObject.NULL)
+        .put("li", JSONObject().also { j -> levelImages.forEach { (k, v) -> j.put(k.toString(), v) } })
 }
 
 private fun champFromJson(o: JSONObject): Champ {
@@ -102,7 +109,9 @@ private fun champFromJson(o: JSONObject): Champ {
         o.optJSONArray("hints")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         o.optInt("mod", 0),
         if (o.isNull("spirit")) null else o.optString("spirit"),
-        if (o.isNull("sl")) null else o.optInt("sl")
+        if (o.isNull("sl")) null else o.optInt("sl"),
+        if (o.isNull("si")) null else o.optString("si"),
+        o.optJSONObject("li")?.let { j -> j.keys().asSequence().associate { k -> k.toInt() to j.getString(k) } } ?: emptyMap()
     )
 }
 
@@ -157,19 +166,21 @@ class LifeState(ctx: android.content.Context) {
 }
 
 @Composable
-fun LifeScreen() {
+fun LifeScreen(onExit: () -> Unit) {
     val ctx = LocalContext.current
     val state = remember { LifeState(ctx) }
     var showTools by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    androidx.activity.compose.BackHandler { onExit() }
+
+    Column(Modifier.fillMaxSize().displayCutoutPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(2, 3, 4).forEach { n ->
-                FilterChip(state.players.size == n, { if (state.players.size != n) state.resetPlayers(n) }, { Text("$n P") })
-            }
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IconButton(onExit) { Icon(Icons.Filled.Close, "Keluar layar penuh") }
+            // tap to cycle 2 -> 3 -> 4 -> 2 players
+            FilterChip(true, { state.resetPlayers(if (state.players.size >= 4) 2 else state.players.size + 1) }, { Text("${state.players.size} P") })
             Spacer(Modifier.weight(1f))
             IconButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Icon(Icons.Filled.ArrowBack, "Undo") }
             IconButton({ showLog = true }) { Icon(Icons.Filled.List, "Riwayat") }
@@ -233,15 +244,19 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
     Card(modifier, shape = RoundedCornerShape(20.dp),
         border = BorderStroke(if (c.dead) 3.dp else 1.5.dp, if (c.dead) MaterialTheme.colorScheme.error else accent),
         colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.10f))) {
+        Box(Modifier.fillMaxSize()) {
+        // background = art of the selected card (Spirit at Lv 0, champion card otherwise), cached locally as WebP
+        CachedBackdrop(c.activeImage, Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.40f)))
         Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clickable { dialog = "name" }) {
-                    Text(c.name, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
-                    Text(listOfNotNull(c.spirit, c.lineage).joinToString(" • ").ifEmpty { "Pilih Spirit (Lv 0) & lineage" } + " • Lv ${c.level}",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-                }
-                TextButton({ dialog = "spirit" }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Spirit") }
-                TextButton({ dialog = "champion" }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Lineage") }
+                Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
+                Text("Lv ${c.level}", style = MaterialTheme.typography.titleMedium)
+            }
+            // obvious pickers: filled + highlighted until chosen, outlined with the current card name afterwards
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PickerButton("Spirit", c.spirit, Modifier.weight(1f)) { dialog = "spirit" }
+                PickerButton("Champion", c.lineage, Modifier.weight(1f)) { dialog = "champion" }
             }
 
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -288,6 +303,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                 }
             }
         }
+        }
     }
 
     when (dialog) {
@@ -323,30 +339,30 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
             confirmButton = {},
             dismissButton = { TextButton({ dialog = null }) { Text("Batal") } }
         )
-        "champion_level" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints ->
+        "champion_level" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints, images ->
             val life = options[levelTarget]?.firstOrNull()
             if (life != null) {
                 state.update(i, "${c.name}: ganti champion → $lineage Lv $levelTarget (Life $life)") { p ->
-                    p.copy(lineage = lineage, levelOptions = options, counterHints = hints, level = levelTarget, life = life)
+                    p.copy(lineage = lineage, levelOptions = options, counterHints = hints, levelImages = images, level = levelTarget, life = life)
                 }
                 dialog = null
             } else {
                 // new lineage has no data for that level -> store lineage, ask Life manually
-                state.update(i, "${c.name}: ganti champion → $lineage") { p -> p.copy(lineage = lineage, levelOptions = options, counterHints = hints) }
+                state.update(i, "${c.name}: ganti champion → $lineage") { p -> p.copy(lineage = lineage, levelOptions = options, counterHints = hints, levelImages = images) }
                 dialog = "level_manual"
             }
         }
-        "champion" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints ->
+        "champion" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints, images ->
             state.update(i, "${c.name}: champion $lineage") { p ->
                 // keep the current level; take Life for it from the card data when available
                 val life = (if (p.level == 0) p.spiritLife else options[p.level]?.firstOrNull()) ?: p.life
-                p.copy(lineage = lineage, levelOptions = options, counterHints = hints, life = life)
+                p.copy(lineage = lineage, levelOptions = options, counterHints = hints, levelImages = images, life = life)
             }
             dialog = null
         }
-        "spirit" -> SpiritPickDialog({ dialog = null }) { name, life ->
+        "spirit" -> SpiritPickDialog({ dialog = null }) { name, life, image ->
             state.update(i, "${c.name}: Spirit $name (Life $life)") { p ->
-                p.copy(spirit = name, spiritLife = life, life = if (p.level == 0) life else p.life)
+                p.copy(spirit = name, spiritLife = life, spiritImage = image, life = if (p.level == 0) life else p.life)
             }
             dialog = null
         }
@@ -373,6 +389,22 @@ private fun CounterChip(ct: Counter, onMinus: () -> Unit, onPlus: () -> Unit, on
             TextButton(onMinus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("−") }
             Text("${ct.name} ${ct.value}", Modifier.clickable(onClick = onEdit), style = MaterialTheme.typography.labelLarge)
             TextButton(onPlus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("+") }
+        }
+    }
+}
+
+@Composable
+private fun PickerButton(label: String, value: String?, modifier: Modifier, onClick: () -> Unit) {
+    if (value == null) {
+        Button(onClick, modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("+ Pilih $label", maxLines = 1, fontWeight = FontWeight.Bold)
+        }
+    } else {
+        FilledTonalButton(onClick, modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(value, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -471,7 +503,7 @@ private fun JSONObject.intStat(key: String): Int? = when (val v = opt(key)) {
 
 /** Pick a champion lineage; fetches each card to build level -> Life from the real card data. */
 @Composable
-private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int, List<Int>>, List<String>) -> Unit) {
+private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int, List<Int>>, List<String>, Map<Int, String>) -> Unit) {
     val scope = rememberCoroutineScope()
     var q by remember { mutableStateOf("") }
     var all by remember { mutableStateOf(lineageCache ?: emptyList()) }
@@ -496,6 +528,7 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
                 }.filterNotNull()
                 val opts = mutableMapOf<Int, MutableList<Int>>()
                 val hints = sortedSetOf<String>()
+                val images = mutableMapOf<Int, String>()
                 for (d in details) {
                     hints += extractCounterNames(d.optString("effect_raw") + " " + d.optString("effect"))
                     val t = d.optJSONArray("types")
@@ -504,10 +537,11 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
                     if (isChamp && lvl != null && life != null && life > 0) {
                         val l = opts.getOrPut(lvl) { mutableListOf() }
                         if (life !in l) l += life
+                        if (lvl !in images) cardImageUrl(d)?.let { images[lvl] = it }
                     }
                 }
                 if (opts.isEmpty()) err = "Data Life tidak ditemukan untuk ${lin.optString("name")}."
-                else onPicked(lin.optString("name"), opts.mapValues { it.value.sorted() }, hints.toList())
+                else onPicked(lin.optString("name"), opts.mapValues { it.value.sorted() }, hints.toList(), images)
             } catch (e: Exception) { err = e.message ?: "Error" }
             loading = false
         }
@@ -535,7 +569,7 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
 
 /** Level 0 champions ("Spirit") — Life comes from the Spirit card. */
 @Composable
-private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int) -> Unit) {
+private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int, String?) -> Unit) {
     var list by remember { mutableStateOf(spiritCache ?: emptyList()) }
     var loading by remember { mutableStateOf(spiritCache == null) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -548,7 +582,7 @@ private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int) -> U
                     cards = Api.cardsSearch("name=Spirit&page_size=50")
                     lv0 = cards.filter { it.intStat("level") == 0 && (it.intStat("life") ?: 0) > 0 }
                 }
-                val res = lv0.map { it.optString("name") to (it.intStat("life") ?: 0) }.distinct().sortedBy { it.first }
+                val res = lv0.map { Triple(it.optString("name"), it.intStat("life") ?: 0, cardImageUrl(it)) }.distinctBy { it.first to it.second }.sortedBy { it.first }
                 if (res.isEmpty()) err = "Data Spirit tidak ditemukan. Isi Life manual (tap teks Sisa Life)."
                 else { spiritCache = res; list = res }
             } catch (e: Exception) { err = "Gagal memuat Spirit: ${e.message}" }
@@ -562,8 +596,12 @@ private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int) -> U
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(list) { (n, life) ->
-                        Text("$n • Life $life", Modifier.fillMaxWidth().clickable { onPicked(n, life) }.padding(vertical = 10.dp))
+                    items(list) { (n, life, img) ->
+                        Row(Modifier.fillMaxWidth().clickable { onPicked(n, life, img) }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CachedThumb(img, Modifier.width(40.dp).height(56.dp))
+                            Text("$n • Life $life")
+                        }
                         HorizontalDivider()
                     }
                 }
@@ -573,7 +611,16 @@ private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int) -> U
     )
 }
 
-private var spiritCache: List<Pair<String, Int>>? = null
+private var spiritCache: List<Triple<String, Int, String?>>? = null
+
+/** Image URL of a card JSON (default edition when present, otherwise the first edition). */
+private fun cardImageUrl(c: JSONObject): String? {
+    val eds = (c.optJSONArray("editions") ?: c.optJSONArray("result_editions"))?.objs().orEmpty()
+    val e = eds.firstOrNull { it.optBoolean("is_default") } ?: eds.firstOrNull() ?: return null
+    if (e.isNull("image")) return null
+    val p = e.optString("image")
+    return if (p.isBlank()) null else if (p.startsWith("http")) p else "https://api.gatcg.com$p"
+}
 
 @Composable
 private fun LogDialog(state: LifeState, onDismiss: () -> Unit) {

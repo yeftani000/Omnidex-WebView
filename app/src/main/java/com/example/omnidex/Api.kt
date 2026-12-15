@@ -35,6 +35,21 @@ object Api {
     suspend fun cardsSearch(query: String): List<JSONObject> =
         (JSONObject(call(Request.Builder().url("https://api.gatcg.com/cards/search?$query").build())).optJSONArray("data") ?: JSONArray()).objs()
 
+    /** GET /featured-sets?limit=999 -> [{name, uuid, image, sets:[{name,prefix,release_date,...}]}] */
+    suspend fun featuredSets(): List<JSONObject> =
+        JSONArray(call(Request.Builder().url("https://api.gatcg.com/featured-sets?limit=999").build())).objs()
+
+    /** GET /option/search -> {type:[{text,value}], element:[...], class:[...], rarity:[{display,text,value}], ...} */
+    suspend fun cardOptions(): JSONObject =
+        JSONObject(call(Request.Builder().url("https://api.gatcg.com/option/search").build()))
+
+    /** GET /cards/search with repeatable params. Returns the full envelope (data, has_more, total_cards, ...). */
+    suspend fun cardsPage(params: List<Pair<String, String>>): JSONObject {
+        val b = okhttp3.HttpUrl.Builder().scheme("https").host("api.gatcg.com").addPathSegments("cards/search")
+        params.forEach { (k, v) -> b.addQueryParameter(k, v) }
+        return JSONObject(call(Request.Builder().url(b.build()).build()))
+    }
+
     /** GET /cards/{slug} (full card incl. level + life). */
     suspend fun cardBySlug(slug: String): JSONObject =
         JSONObject(call(Request.Builder().url("https://api.gatcg.com/cards/$slug").build()))

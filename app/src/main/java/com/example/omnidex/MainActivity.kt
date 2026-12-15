@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThumbCache.init(applicationContext)
         omni = OmniWeb(
             this,
             pickFile = { intent -> filePicker.launch(intent); true },
@@ -73,29 +74,44 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun App(omni: OmniWeb) {
-    var tab by remember { mutableIntStateOf(0) }
+    val TAB_OMNI = 0; val TAB_CARDS = 1; val TAB_TOOLS = 2; val TAB_LIFE = 3; val TAB_RULES = 4
+    var tab by remember { mutableIntStateOf(TAB_OMNI) }
     var pendingEvent by remember { mutableStateOf<String?>(null) }
 
     // keep the screen on while the life counter is visible
     val activity = androidx.compose.ui.platform.LocalContext.current as android.app.Activity
+    // Life tab = fullscreen: hide status/navigation bars (swipe from the edge to peek), keep the screen on
     DisposableEffect(tab) {
-        if (tab == 2) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        val w = activity.window
+        val ctl = androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)
+        if (tab == TAB_LIFE) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (android.os.Build.VERSION.SDK_INT >= 28)
+                w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+            ctl.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            ctl.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-        NavigationBar {
-            NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Filled.Home, null) }, label = { Text("Omnidex") })
-            NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Filled.Person, null) }, label = { Text("Tools") })
-            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Filled.Favorite, null) }, label = { Text("Life") })
-            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Filled.Info, null) }, label = { Text("Rules") })
+        if (tab != TAB_LIFE) NavigationBar {
+            NavigationBarItem(tab == TAB_OMNI, { tab = TAB_OMNI }, { Icon(Icons.Filled.Home, null) }, label = { Text("Omnidex") })
+            NavigationBarItem(tab == TAB_CARDS, { tab = TAB_CARDS }, { Icon(Icons.Filled.Search, null) }, label = { Text("Kartu") })
+            NavigationBarItem(tab == TAB_TOOLS, { tab = TAB_TOOLS }, { Icon(Icons.Filled.Person, null) }, label = { Text("Tools") })
+            NavigationBarItem(tab == TAB_LIFE, { tab = TAB_LIFE }, { Icon(Icons.Filled.Favorite, null) }, label = { Text("Life") })
+            NavigationBarItem(tab == TAB_RULES, { tab = TAB_RULES }, { Icon(Icons.Filled.Info, null) }, label = { Text("Rules") })
         }
     }) { pad ->
         Box(Modifier.padding(pad)) {
             when (tab) {
-                0 -> OmniScreen(omni) { id -> pendingEvent = id; tab = 1 }
-                1 -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
-                2 -> LifeScreen()
+                TAB_OMNI -> OmniScreen(omni) { id -> pendingEvent = id; tab = TAB_TOOLS }
+                TAB_CARDS -> CardsScreen()
+                TAB_TOOLS -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
+                TAB_LIFE -> LifeScreen(onExit = { tab = TAB_OMNI })
                 else -> RulesScreen()
             }
         }
