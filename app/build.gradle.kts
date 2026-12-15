@@ -13,6 +13,8 @@ android {
         targetSdk = 34
         versionCode = (System.getenv("APP_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("APP_VERSION_NAME") ?: "1.1"
+        // owner/repo used by the in-app updater (GitHub Actions provides GITHUB_REPOSITORY automatically)
+        buildConfigField("String", "GITHUB_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: "OWNER/REPO"}\"")
     }
 
     // One fixed key for debug AND release builds, so every GitHub build has the same signature.
@@ -41,7 +43,7 @@ android {
             signingConfig = signingConfigs.getByName("shared")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

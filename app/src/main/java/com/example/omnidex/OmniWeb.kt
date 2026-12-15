@@ -24,6 +24,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -457,7 +458,7 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
             confirmButton = { TextButton({ showSettings = false }) { Text("Selesai") } },
             title = { Text("Pengaturan Omnidex") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Mode kompatibel login Google")
@@ -468,6 +469,13 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
                             )
                         }
                         Switch(web.compatLogin.value, { web.setCompat(it) })
+                    }
+                    Text("Aplikasi", style = MaterialTheme.typography.titleSmall)
+                    var repoText by remember { mutableStateOf(Updater.repo(activity)) }
+                    OutlinedTextField(repoText, { repoText = it; Updater.setRepo(activity, it) }, singleLine = true,
+                        label = { Text("Repo GitHub (pemilik/nama)") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton({ showSettings = false; Updater.check(activity, manual = true) }, Modifier.fillMaxWidth()) {
+                        Text("Cek update (versi ${Updater.currentVersion(activity)})")
                     }
                     Text("Sesi login", style = MaterialTheme.typography.titleSmall)
                     Text(

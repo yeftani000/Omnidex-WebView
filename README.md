@@ -34,3 +34,9 @@ A fully supported native login would need Grand Archive to authorize this app fo
 - **Uninstall / new phone**: Omnidex tab -> Settings -> *Simpan sesi login ke file* (AES-GCM encrypted with your passphrase),
   then *Pulihkan sesi dari file* after reinstalling. Best-effort: cookies + omni.gatcg.com localStorage.
 - Android Auto Backup rules also include the WebView cookies (works for Google-backup restores, not for sideloaded installs).
+
+## In-app update (GitHub Releases)
+Omnidex tab -> Settings -> *Cek update*. The app reads `releases/latest` of the repo (auto-filled from `GITHUB_REPOSITORY`
+on GitHub Actions builds, editable in Settings), compares the tag (`v1.2`) with the installed version, downloads the APK
+and opens the system installer. It also checks silently at most every 12 hours. Requirements: public repo, tags like `v1.2`,
+APK attached to the release (the workflow does this), and "install unknown apps" allowed for this app once.

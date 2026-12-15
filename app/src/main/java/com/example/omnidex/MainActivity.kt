@@ -97,6 +97,9 @@ fun App(omni: OmniWeb) {
         }
     }
 
+    UpdateDialogs()
+    LaunchedEffect(Unit) { Updater.autoCheck(activity) }
+
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (tab != TAB_LIFE) NavigationBar {
             NavigationBarItem(tab == TAB_OMNI, { tab = TAB_OMNI }, { Icon(Icons.Filled.Home, null) }, label = { Text("Omnidex") })
