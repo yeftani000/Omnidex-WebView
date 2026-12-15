@@ -36,8 +36,59 @@ class MainActivity : ComponentActivity() {
         omni.onLocationResult(res.values.any { it })
     }
 
+    private fun crashFile() = java.io.File(filesDir, "last_crash.txt")
+
+    /** Saves any uncaught exception to a file so it can be shown (and copied) on the next launch. */
+    private fun installCrashLogger() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { crashFile().writeText("Thread: ${t.name}\n" + android.util.Log.getStackTraceString(e)) } catch (_: Throwable) {}
+            prev?.uncaughtException(t, e)
+        }
+    }
+
+    private fun showCrashScreen(text: String) {
+        val tv = android.widget.TextView(this).apply {
+            this.text = text; textSize = 11f; setTextIsSelectable(true)
+            setTextColor(android.graphics.Color.WHITE); setPadding(32, 32, 32, 32)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(tv) }
+        val copy = android.widget.Button(this).apply {
+            this.text = "Copy"
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", text))
+                android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        val cont = android.widget.Button(this).apply {
+            this.text = "Dismiss & restart"
+            setOnClickListener { crashFile().delete(); recreate() }
+        }
+        val buttons = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(copy, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+            addView(cont, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.parseColor("#0B1220"))
+            setPadding(0, 96, 0, 48)
+            addView(android.widget.TextView(context).apply {
+                this.text = "Omnidex crashed last time. Tap Copy and send this to Claude:"
+                setTextColor(android.graphics.Color.YELLOW); setPadding(32, 0, 32, 16)
+            })
+            addView(scroll, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(buttons)
+        }
+        setContentView(root)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLogger()
+        val prevCrash = crashFile().takeIf { it.exists() }?.readText()
+        if (prevCrash != null) { showCrashScreen(prevCrash); return }
         // edge-to-edge: the gradient runs under the (transparent) system bars
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -78,9 +129,9 @@ class MainActivity : ComponentActivity() {
         if (data.host == "omni.gatcg.com") omni.loadUrl(data.toString())
     }
 
-    override fun onPause() { super.onPause(); omni.onPause() }
-    override fun onResume() { super.onResume(); omni.onResume() }
-    override fun onDestroy() { omni.destroy(); super.onDestroy() }
+    override fun onPause() { super.onPause(); if (::omni.isInitialized) omni.onPause() }
+    override fun onResume() { super.onResume(); if (::omni.isInitialized) omni.onResume() }
+    override fun onDestroy() { if (::omni.isInitialized) omni.destroy(); super.onDestroy() }
 }
 
 @Composable
