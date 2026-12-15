@@ -11,7 +11,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import android.webkit.WebChromeClient
@@ -35,6 +38,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // edge-to-edge: the gradient runs under the (transparent) system bars
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false
+        }
         ThumbCache.init(applicationContext)
         Lang.init(applicationContext)
         omni = OmniWeb(
@@ -49,7 +60,11 @@ class MainActivity : ComponentActivity() {
             createDoc = { name -> createDoc.launch(name) },
             openDoc = { openDoc.launch(arrayOf("*/*")) }
         )
-        setContent { MaterialTheme(colorScheme = GlassColors) { GlassBackground { App(omni) } } }
+        setContent {
+            MaterialTheme(colorScheme = GlassColors) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides BounceIndication) { App(omni) }
+            }
+        }
         handleIntent(intent)
     }
 
@@ -96,22 +111,31 @@ fun App(omni: OmniWeb) {
     UpdateDialogs()
     LaunchedEffect(Unit) { Updater.autoCheck(activity) }
 
+    // content scrolls UNDER the floating nav, which blurs whatever is behind it (haze)
+    val hazeState = remember { HazeState() }
+    val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomInset = if (tab == TAB_LIFE) 0.dp else 84.dp + navInset
     val navItems = listOf(
         NavItem("Omnidex", Icons.Filled.Home), NavItem("Cards", Icons.Filled.Search), NavItem("Tools", Icons.Filled.Person),
         NavItem("Life", Icons.Filled.Favorite), NavItem("Rules", Icons.Filled.Info), NavItem("Settings", Icons.Filled.Settings)
     )
-    Scaffold(containerColor = Color.Transparent, bottomBar = {
-        if (tab != TAB_LIFE) GlassNavBar(navItems.map { NavItem(Lang.t(it.label), it.icon) }, tab) { tab = it }
-    }) { pad ->
-        Box(Modifier.padding(pad)) {
-            when (tab) {
-                TAB_OMNI -> OmniScreen(omni) { id -> pendingEvent = id; tab = TAB_TOOLS }
-                TAB_CARDS -> CardsScreen()
-                TAB_TOOLS -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
-                TAB_LIFE -> LifeScreen(onExit = { tab = TAB_OMNI })
-                TAB_RULES -> RulesScreen()
-                else -> SettingsScreen(omni)
+    Box(Modifier.fillMaxSize()) {
+        GlassBackground(Modifier.fillMaxSize().haze(state = hazeState)) {
+            CompositionLocalProvider(LocalBottomInset provides bottomInset) {
+                Box(Modifier.fillMaxSize().imePadding()) {
+                    when (tab) {
+                        TAB_OMNI -> OmniScreen(omni) { id -> pendingEvent = id; tab = TAB_TOOLS }
+                        TAB_CARDS -> CardsScreen()
+                        TAB_TOOLS -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
+                        TAB_LIFE -> LifeScreen(onExit = { tab = TAB_OMNI })
+                        TAB_RULES -> RulesScreen()
+                        else -> SettingsScreen(omni)
+                    }
+                }
             }
+        }
+        if (tab != TAB_LIFE) {
+            GlassNavBar(navItems.map { NavItem(Lang.t(it.label), it.icon) }, tab, hazeState, Modifier.align(Alignment.BottomCenter)) { tab = it }
         }
     }
 }

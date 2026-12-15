@@ -1,5 +1,14 @@
 package com.example.omnidex
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -247,7 +256,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
         Box(Modifier.fillMaxSize()) {
         // background = art of the selected card (Spirit at Lv 0, champion card otherwise), cached locally as WebP
         CachedBackdrop(c.activeImage, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(Color(0x660B1220)))
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x590B1220), Color(0x330B1220), Color(0x8C0B1220)))))
         Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
@@ -262,7 +271,13 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
-                    Text(c.damage.toString(), fontSize = 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    AnimatedContent(
+                        targetState = c.damage,
+                        transitionSpec = {
+                            if (targetState > initialState) (slideInVertically { -it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { it / 2 } + fadeOut())
+                            else (slideInVertically { it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+                        }, label = "damage"
+                    ) { d -> Text(d.toString(), fontSize = 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
                     Text(
                         if (c.dead) "DEFEATED • damage ≥ Life ${c.maxLife}"
                         else "Life left ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",

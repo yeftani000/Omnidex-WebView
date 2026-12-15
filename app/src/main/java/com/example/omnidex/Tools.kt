@@ -102,7 +102,7 @@ fun ProfileScreen(omni: OmniWeb) {
         if (eid.isBlank()) seen.lastEvent?.let { eid = it }
     }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(contentPadding = PaddingValues(bottom = LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(pid, { pid = it }, Modifier.weight(1f), label = { Text("Player ID") }, singleLine = true,
@@ -224,7 +224,7 @@ fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit
                     Tab(sub == i, { sub = i }, text = { Text(t) })
                 }
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(contentPadding = PaddingValues(bottom = LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when (sub) {
                     0 -> item { InfoCard(d.event) }
                     1 -> items(d.players.objs()) { p ->
@@ -312,7 +312,7 @@ fun ValidatorScreen() {
     var raw by remember { mutableStateOf("# main\n4 Example Card\n\n# material\n1 Example Champion") }
     var format by remember { mutableStateOf("STANDARD") }
     var result by remember { mutableStateOf("") }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(bottom = LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("STANDARD", "DRAFT", "PANTHEON").forEach { FilterChip(format == it, { format = it }, { Text(it) }) }
         }

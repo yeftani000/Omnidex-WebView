@@ -170,9 +170,9 @@ fun CachedThumb(url: String?, modifier: Modifier) {
 
 /** Card art as a dimmed, top-aligned backdrop (uses the same local WebP cache, a bit larger than list thumbnails). */
 @Composable
-fun CachedBackdrop(url: String?, modifier: Modifier, alpha: Float = 0.45f) {
-    val bmp by produceState(initialValue = url?.let { ThumbCache.peek(it, 360) }, url) {
-        value = if (url == null) null else ThumbCache.get(url, 360)
+fun CachedBackdrop(url: String?, modifier: Modifier, alpha: Float = 0.8f) {
+    val bmp by produceState(initialValue = url?.let { ThumbCache.peek(it, 560) }, url) {
+        value = if (url == null) null else ThumbCache.get(url, 560)
     }
-    bmp?.let { Image(it.asImageBitmap(), null, modifier.then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(6.dp) else Modifier), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, alpha = alpha) }
+    bmp?.let { Image(it.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -0.45f), alpha = alpha) }
 }

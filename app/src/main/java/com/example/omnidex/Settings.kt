@@ -66,7 +66,7 @@ fun SettingsScreen(web: OmniWeb) {
         }
 
         Section("About") { Text("Omnidex GA — wrapper for omni.gatcg.com with Grand Archive tools.", style = MaterialTheme.typography.bodySmall) }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(8.dp + LocalBottomInset.current))
     }
 
     if (exportAsk || importing) {

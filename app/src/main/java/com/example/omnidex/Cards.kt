@@ -172,7 +172,7 @@ fun CardsScreen() {
         if (!loading && error == null) Text("${results.size} / $total cards", style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
 
-        LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(results) { c -> CardRow(c) { detail = c } }
             // skeleton rows: first load (8) or while fetching the next page (3)
             if (loading) items(if (results.isEmpty()) 8 else 3) { Column { CardRowSkeleton(); HorizontalDivider() } }

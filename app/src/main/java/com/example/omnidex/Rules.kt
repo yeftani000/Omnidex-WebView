@@ -356,7 +356,7 @@ fun RulesScreen() {
         return
     }
 
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -463,7 +463,7 @@ fun RulePage(repo: RulesRepo, url: String, entries: List<RuleEntry>, onBack: () 
         }
         if (md == null && err == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         err?.let { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) }
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(blocks) { _, b ->
                 when (b) {
                     is MdHeading -> Text(b.text, style = when (b.level) {

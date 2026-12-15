@@ -1,6 +1,26 @@
 package com.example.omnidex
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.scale as scaleModifier
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeChild
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,8 +81,8 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), fill: Float = 0.14f
 
 /** App background: deep gradient with soft "liquid" colour blobs that the glass panels sit on. */
 @Composable
-fun GlassBackground(content: @Composable BoxScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF0A0F24), Color(0xFF1B1247), Color(0xFF0B2B3D)),
+fun GlassBackground(modifier: Modifier = Modifier.fillMaxSize(), content: @Composable BoxScope.() -> Unit) {
+    Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF0A0F24), Color(0xFF1B1247), Color(0xFF0B2B3D)),
         start = Offset(0f, 0f), end = Offset(900f, 2400f)))) {
         Canvas(Modifier.fillMaxSize()) {
             fun blob(c: Color, cx: Float, cy: Float, r: Float) =
@@ -77,35 +97,71 @@ fun GlassBackground(content: @Composable BoxScope.() -> Unit) {
 
 data class NavItem(val label: String, val icon: ImageVector)
 
-/** Floating glass bottom navigation. */
+/** Space the floating navigation takes at the bottom; scrolling screens add it as bottom content padding. */
+val LocalBottomInset = compositionLocalOf { 0.dp }
+
+/** Press feedback for every clickable that uses the default indication: shrinks on press, springs back with a little bounce. */
+object BounceIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = BounceNode(interactionSource)
+    override fun equals(other: Any?) = other === BounceIndication
+    override fun hashCode() = 7
+
+    private class BounceNode(private val source: InteractionSource) : androidx.compose.ui.Modifier.Node(), DrawModifierNode {
+        private val s = Animatable(1f)
+        override fun onAttach() {
+            coroutineScope.launch {
+                source.interactions.collect { i ->
+                    when (i) {
+                        is PressInteraction.Press -> s.animateTo(0.92f, spring(stiffness = Spring.StiffnessHigh)) { invalidateDraw() }
+                        is PressInteraction.Release, is PressInteraction.Cancel ->
+                            s.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) { invalidateDraw() }
+                    }
+                }
+            }
+        }
+        override fun ContentDrawScope.draw() {
+            scale(s.value) { this@draw.drawContent() }
+        }
+    }
+}
+
+/** Floating glass bottom navigation. The blur samples whatever scrolls behind it (via [hazeState]). */
 @Composable
-fun GlassNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
+fun GlassNavBar(items: List<NavItem>, selected: Int, hazeState: HazeState, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    val shape = RoundedCornerShape(30.dp)
     Row(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
-            .glass(RoundedCornerShape(30.dp), 0.16f).padding(horizontal = 6.dp, vertical = 6.dp),
+        modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(shape)
+            .hazeChild(state = hazeState, shape = shape)
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.10f))))
+            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(0.6f), Color.White.copy(0.1f), Color.White.copy(0.3f))), shape)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
     ) {
-        items.forEachIndexed { i, it ->
+        items.forEachIndexed { i, item ->
             val sel = i == selected
+            val pill by animateFloatAsState(if (sel) 0.24f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "pill")
+            val pop by animateFloatAsState(if (sel) 1.14f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "pop")
+            val tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(22.dp))
-                    .background(if (sel) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                    .clickable(remember { MutableInteractionSource() }, null) { onSelect(i) }
+                    .background(Color.White.copy(alpha = pill))
+                    .clickable { onSelect(i) }          // default indication = BounceIndication
                     .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(it.icon, null, tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
-                Text(it.label, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+                Icon(item.icon, null, Modifier.scaleModifier(pop), tint = tint)
+                Text(item.label, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = tint)
             }
         }
     }
 }
 
-/** Small round glass button used by the floating Omnidex controls. */
+/** Round icon button for the floating Omnidex controls (bounces on press). */
 @Composable
 fun GlassIconButton(icon: ImageVector, desc: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick, enabled = enabled) {
-        Icon(icon, desc, tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f))
-    }
+    Box(
+        Modifier.size(46.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, desc, tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f)) }
 }

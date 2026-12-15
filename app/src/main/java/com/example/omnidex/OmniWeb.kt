@@ -33,6 +33,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -394,7 +405,7 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
     val eventId = web.ids.value.events.firstOrNull { it.src == "this page" }?.id
 
     // the website fills the area; navigation floats above it as a glass pill
-    Box(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 6.dp)) {
+    Box(Modifier.fillMaxSize().statusBarsPadding().padding(start = 6.dp, end = 6.dp, bottom = LocalBottomInset.current)) {
         Box(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))) {
             AndroidView(factory = { web.detach() }, modifier = Modifier.fillMaxSize())
             if (popup != null) {
@@ -437,18 +448,31 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
             }
         }
 
-        // floating navigation (collapsible)
-        Row(
-            Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 14.dp).glass(RoundedCornerShape(28.dp), 0.2f).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // floating navigation: vertical glass pill on the right edge, draggable, collapsible
+        // (kept off the bottom so it never covers the site's own bottom menu)
+        var drag by remember { mutableStateOf(Offset.Zero) }
+        Column(
+            Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)
+                .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, amount ->
+                        change.consume()
+                        drag = Offset((drag.x + amount.x).coerceIn(-700f, 0f), (drag.y + amount.y).coerceIn(-900f, 900f))
+                    }
+                }
+                .clip(RoundedCornerShape(26.dp)).background(Color(0x990B1220))
+                .glass(RoundedCornerShape(26.dp), 0.2f).padding(vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (expanded) {
-                GlassIconButton(Icons.Filled.ArrowBack, "Back", enabled = popup != null || web.canGoBack.value) { web.goBack() }
-                GlassIconButton(Icons.Filled.Refresh, "Reload") { web.reload() }
-                GlassIconButton(Icons.Filled.Home, "Home") { web.loadUrl(OMNI_HOME) }
-                GlassIconButton(Icons.Filled.ExitToApp, "Open in Chrome") { openCustomTab(activity, url) }
+            AnimatedVisibility(expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    GlassIconButton(Icons.Filled.ArrowBack, "Back", enabled = popup != null || web.canGoBack.value) { web.goBack() }
+                    GlassIconButton(Icons.Filled.Refresh, "Reload") { web.reload() }
+                    GlassIconButton(Icons.Filled.Home, "Home") { web.loadUrl(OMNI_HOME) }
+                    GlassIconButton(Icons.Filled.ExitToApp, "Open in Chrome") { openCustomTab(activity, url) }
+                }
             }
-            GlassIconButton(if (expanded) Icons.Filled.KeyboardArrowRight else Icons.Filled.Menu, "Menu") { expanded = !expanded }
+            GlassIconButton(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.Menu, "Menu") { expanded = !expanded }
         }
     }
 
