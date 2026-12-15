@@ -132,7 +132,7 @@ fun GlassNavBar(items: List<NavItem>, selected: Int, hazeState: HazeState, modif
     Row(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
             .clip(shape)
-            .hazeChild(state = hazeState, shape = shape)
+            .hazeChild(state = hazeState)
             .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.10f))))
             .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(0.6f), Color.White.copy(0.1f), Color.White.copy(0.3f))), shape)
             .padding(horizontal = 6.dp, vertical = 6.dp),
