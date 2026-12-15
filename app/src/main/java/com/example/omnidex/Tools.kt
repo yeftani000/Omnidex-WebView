@@ -78,7 +78,7 @@ fun ProfileScreen(omni: OmniWeb) {
     fun load() {
         val p = pid.trim().toIntOrNull()
         val e = eid.trim()
-        if (p == null || e.isEmpty()) { error = "Isi Player ID dan Event ID"; return }
+        if (p == null || e.isEmpty()) { error = "Enter Player ID and Event ID"; return }
         scope.launch {
             loading = true; error = null; player = null
             try {
@@ -87,7 +87,7 @@ fun ProfileScreen(omni: OmniWeb) {
                     val b = async { Api.arr("/events/$e/players") }
                     a.await() to b.await()
                 }
-                player = pl.objs().firstOrNull { it.getInt("id") == p } ?: throw Exception("Player #$p tidak ada di event ini")
+                player = pl.objs().firstOrNull { it.getInt("id") == p } ?: throw Exception("Player #$p is not in this event")
                 season = ev.optJSONObject("season")
                 prefs.edit().putString("pid", pid.trim()).putString("eid", e).apply()
             } catch (ex: Exception) { error = ex.message ?: "Error" }
@@ -111,7 +111,7 @@ fun ProfileScreen(omni: OmniWeb) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
             OmniIdButton(omni, true, { pid = it }, { eid = it })
-            Button({ load() }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Muat profil") }
+            Button({ load() }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Load profile") }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
@@ -133,7 +133,7 @@ fun ProfileScreen(omni: OmniWeb) {
             item { ScoreCard("EP", sc.getJSONObject("ep")) }
             item { ScoreCard("CP", sc.getJSONObject("cp")) }
             item {
-                Text("Skor di atas adalah skor musim dari event tersebut. Statistik lain (events attended, matches won, NQP) belum ada di API publik.",
+                Text("The scores above are the season scores from that event. Other stats (events attended, matches won, NQP) are not in the public API yet.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
         }
@@ -151,9 +151,9 @@ fun ScoreCard(label: String, s: JSONObject) {
             Text(label, style = MaterialTheme.typography.headlineMedium)
             Badge(emblem, 96.dp)
             Text("${emblem.replaceFirstChar { it.uppercase() }} — ${s.optDouble("value").roundToInt()} $label", fontWeight = FontWeight.Medium, color = color)
-            Text("Rank ${s.optInt("rank")} • Negara #${s.optInt("countryRank")}", style = MaterialTheme.typography.bodySmall)
+            Text("Rank ${s.optInt("rank")} • Country #${s.optInt("countryRank")}", style = MaterialTheme.typography.bodySmall)
             if (s.has("peak")) Text("Peak: ${s.optDouble("peak").roundToInt()}", style = MaterialTheme.typography.bodySmall)
-            if (ch != 0) Text("Perubahan: ${if (ch > 0) "+" else ""}$ch", style = MaterialTheme.typography.bodySmall)
+            if (ch != 0) Text("Change: ${if (ch > 0) "+" else ""}$ch", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -169,7 +169,7 @@ fun SeasonBanner(s: JSONObject) {
             Text(s.optString("name"), style = MaterialTheme.typography.titleMedium)
             if (start != null && end != null && end > start) {
                 val days = ((end - now) / 86_400_000L).coerceAtLeast(0)
-                Text(if (now > end) "Musim selesai" else "Berakhir dalam $days hari")
+                Text(if (now > end) "Season ended" else "Ends in $days days")
                 LinearProgressIndicator(progress = { ((now - start).toFloat() / (end - start)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             }
         }
@@ -212,7 +212,7 @@ fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(id, { id = it }, Modifier.weight(1f), label = { Text("Event ID") },
                 singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            Button({ load() }, Modifier.align(Alignment.CenterVertically)) { Text("Cari") }
+            Button({ load() }, Modifier.align(Alignment.CenterVertically)) { Text("Search") }
         }
         OmniIdButton(omni, false, {}, { id = it; load(it) })
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -220,7 +220,7 @@ fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit
         data?.let { d ->
             val names = d.players.objs().associate { it.getInt("id") to it.getString("username") }
             ScrollableTabRow(sub, edgePadding = 0.dp) {
-                listOf("Info", "Pemain", "Leaderboard", "Standings", "Pairings", "Deck").forEachIndexed { i, t ->
+                listOf("Info", "Players", "Leaderboard", "Standings", "Pairings", "Deck").forEachIndexed { i, t ->
                     Tab(sub == i, { sub = i }, text = { Text(t) })
                 }
             }
@@ -246,7 +246,7 @@ fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit
                     }
                     3 -> {
                         val s = d.standings?.getJSONArray("standings")?.objs()?.sortedByDescending { it.optDouble("statsScore") }
-                        if (s == null) item { Text("Standings tidak tersedia.") }
+                        if (s == null) item { Text("Standings not available.") }
                         else items(s.withIndex().toList()) { (i, o) ->
                             val n = names[o.optInt("id", -1)] ?: o.optString("name", "?")
                             Text("${i + 1}. $n — ${o.optInt("statsWins")}-${o.optInt("statsLosses")}-${o.optInt("statsTies")} (${o.optInt("statsScore")} pts)")
@@ -254,7 +254,7 @@ fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit
                     }
                     4 -> {
                         val ps = d.pairings?.getJSONArray("pairings")?.objs()
-                        if (ps == null) item { Text("Pairings tidak tersedia.") }
+                        if (ps == null) item { Text("Pairings not available.") }
                         else {
                             item { Text("Round ${d.pairings?.optJSONObject("round")?.optInt("id") ?: "-"}", style = MaterialTheme.typography.titleSmall) }
                             items(ps) { m ->
@@ -266,7 +266,7 @@ fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit
                     }
                     else -> {
                         val ds = d.decks?.objs()
-                        if (ds.isNullOrEmpty()) item { Text("Decklist belum tersedia.") }
+                        if (ds.isNullOrEmpty()) item { Text("Decklist not available yet.") }
                         else items(ds) { DeckCard(names[it.getInt("player")] ?: "#${it.getInt("player")}", it.getJSONObject("decklist")) }
                     }
                 }
@@ -279,12 +279,12 @@ fun EventScreen(omni: OmniWeb, initialId: String? = null, onConsumed: () -> Unit
 fun InfoCard(e: JSONObject) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(e.getString("name"), style = MaterialTheme.typography.titleLarge)
-        Text("Tanggal: ${e.optString("date")}")
+        Text("Date: ${e.optString("date")}")
         Text("Format: ${e.optString("format")} • ${e.optString("type")}")
-        Text("Kategori: ${e.optString("category")} • ${e.optString("setting")}")
+        Text("Category: ${e.optString("category")} • ${e.optString("setting")}")
         Text("Status: ${e.optString("status")}")
         Text("Host: ${e.optJSONObject("host")?.optString("name") ?: "-"}")
-        Text("Pemain: ${e.optJSONArray("players")?.length() ?: 0}")
+        Text("Players: ${e.optJSONArray("players")?.length() ?: 0}")
         val desc = e.optString("description")
         if (desc.isNotBlank()) Text(desc)
     }
@@ -301,7 +301,7 @@ fun DeckCard(name: String, dl: JSONObject) {
             if (open) {
                 Text("\nMain:\n${fmt("main")}")
                 if (dl.getJSONArray("sideboard").length() > 0) Text("\nSideboard:\n${fmt("sideboard")}")
-            } else Text("Ketuk untuk lihat deck", style = MaterialTheme.typography.bodySmall)
+            } else Text("Tap to view the deck", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -321,12 +321,12 @@ fun ValidatorScreen() {
             scope.launch {
                 result = try {
                     val r = Api.validate(raw, format)
-                    if (r.getBoolean("valid")) "✅ Valid" else "❌ Tidak valid:\n" + r.getJSONArray("errors").objs().joinToString("\n") {
+                    if (r.getBoolean("valid")) "✅ Valid" else "❌ Invalid:\n" + r.getJSONArray("errors").objs().joinToString("\n") {
                         "${it.getString("code")} [${it.optString("deck")}] ${it.optString("card")} ${it.optString("message")}".trim()
                     }
                 } catch (e: Exception) { e.message ?: "Error" }
             }
-        }) { Text("Validasi") }
+        }) { Text("Validate") }
         Text(result)
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -173,5 +174,5 @@ fun CachedBackdrop(url: String?, modifier: Modifier, alpha: Float = 0.45f) {
     val bmp by produceState(initialValue = url?.let { ThumbCache.peek(it, 360) }, url) {
         value = if (url == null) null else ThumbCache.get(url, 360)
     }
-    bmp?.let { Image(it.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, alpha = alpha) }
+    bmp?.let { Image(it.asImageBitmap(), null, modifier.then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(6.dp) else Modifier), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, alpha = alpha) }
 }

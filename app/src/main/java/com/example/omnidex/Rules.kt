@@ -327,7 +327,7 @@ fun RulesScreen() {
         scope.launch {
             error = null
             status = repo.checkUpdates()
-            try { entries = repo.index(force || status?.changed == true) } catch (e: Exception) { error = "Gagal memuat daftar aturan: ${e.message}" }
+            try { entries = repo.index(force || status?.changed == true) } catch (e: Exception) { error = "Failed to load the rules list: ${e.message}" }
             cachedPages = repo.cachedCount()
         }
     }
@@ -362,38 +362,38 @@ fun RulesScreen() {
                 Column(Modifier.weight(1f)) {
                     Text("Comprehensive Rules", style = MaterialTheme.typography.titleLarge)
                     val latest = status?.latest ?: repo.cachedLatest()
-                    Text(if (latest != null) "Update terakhir: $latest" else "Memuat…", style = MaterialTheme.typography.bodySmall,
+                    Text(if (latest != null) "Last updated: $latest" else "Loading…", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary)
                 }
-                IconButton({ reload(true) }) { Icon(Icons.Filled.Refresh, "Muat ulang") }
+                IconButton({ reload(true) }) { Icon(Icons.Filled.Refresh, "Reload") }
             }
             if (status?.changed == true) {
                 Card(Modifier.fillMaxWidth().padding(top = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                    Text("Aturan baru terdeteksi dan sudah diperbarui (${status?.latest}). Lihat Changelog di bawah.", Modifier.padding(12.dp))
+                    Text("New rules detected and updated (${status?.latest}). See the Changelog below.", Modifier.padding(12.dp))
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 6.dp), singleLine = true,
-                label = { Text("Cari aturan / keyword") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
+                label = { Text("Search rules / keyword") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Offline: $cachedPages halaman", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Text("Offline: $cachedPages pages", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 TextButton({
                     scope.launch {
                         progress = 0 to 1
                         try { repo.downloadAll { d, t -> progress = d to t } } catch (e: Exception) { error = e.message }
                         progress = null; cachedPages = repo.cachedCount()
                     }
-                }, enabled = progress == null) { Text("Unduh semua") }
+                }, enabled = progress == null) { Text("Download all") }
             }
             progress?.let { (d, t) -> LinearProgressIndicator(progress = { d / t.coerceAtLeast(1).toFloat() }, modifier = Modifier.fillMaxWidth()) }
         }
 
         if (query.length >= 2) {
             val titleHits = entries.filter { it.title.contains(query, true) }.take(15)
-            if (titleHits.isNotEmpty()) item { Text("Judul", style = MaterialTheme.typography.titleSmall) }
+            if (titleHits.isNotEmpty()) item { Text("Titles", style = MaterialTheme.typography.titleSmall) }
             items(titleHits.size) { i -> RuleRow(titleHits[i], 0) { open(titleHits[i].url) } }
-            item { Text("Isi teks (${results.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
-            if (results.isEmpty()) item { Text("Tidak ada hasil di halaman yang sudah diunduh. Tekan “Unduh semua” untuk pencarian teks penuh.", style = MaterialTheme.typography.bodySmall) }
+            item { Text("Text matches (${results.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
+            if (results.isEmpty()) item { Text("No results in downloaded pages. Tap “Download all” for full-text search.", style = MaterialTheme.typography.bodySmall) }
             items(results.size) { i ->
                 val (e, snip, _) = results[i]
                 Column(Modifier.fillMaxWidth().clickable { open(e.url) }.padding(vertical = 6.dp)) {
@@ -406,13 +406,13 @@ fun RulesScreen() {
             item {
                 ElevatedCard(Modifier.fillMaxWidth().clickable { open(RULES_CHANGELOG) }) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("Changelog / Ruling terbaru", style = MaterialTheme.typography.titleMedium)
-                        Text("Daftar perubahan aturan, errata, dan klarifikasi.", style = MaterialTheme.typography.bodySmall)
+                        Text("Latest changelog / rulings", style = MaterialTheme.typography.titleMedium)
+                        Text("Rule changes, errata and clarifications.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
             item {
-                Text("Dokumen resmi lain", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+                Text("Other official documents", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("TRG" to "https://trg.gatcg.com/", "IPG" to "https://ipg.gatcg.com/",
                         "Index" to "https://index.gatcg.com/", "Judge" to "https://jh.gatcg.com").forEach { (n, u) ->
@@ -440,7 +440,7 @@ fun RulePage(repo: RulesRepo, url: String, entries: List<RuleEntry>, onBack: () 
     var md by remember(url) { mutableStateOf<String?>(null) }
     var err by remember(url) { mutableStateOf<String?>(null) }
     LaunchedEffect(url) {
-        try { md = repo.page(url.substringBefore('#')) } catch (e: Exception) { err = "Tidak bisa memuat halaman (offline?): ${e.message}" }
+        try { md = repo.page(url.substringBefore('#')) } catch (e: Exception) { err = "Couldn't load the page (offline?): ${e.message}" }
     }
     val blocks = remember(md) { md?.let { parseMarkdown(it, promoteDates = isChangelog) } ?: emptyList() }
     val listState = rememberLazyListState()
@@ -458,7 +458,7 @@ fun RulePage(repo: RulesRepo, url: String, entries: List<RuleEntry>, onBack: () 
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-            IconButton(onBack) { Icon(Icons.Filled.ArrowBack, "Kembali") }
+            IconButton(onBack) { Icon(Icons.Filled.ArrowBack, "Back") }
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1)
         }
         if (md == null && err == null) LinearProgressIndicator(Modifier.fillMaxWidth())

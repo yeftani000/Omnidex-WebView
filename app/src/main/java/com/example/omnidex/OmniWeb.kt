@@ -29,6 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -137,7 +141,7 @@ class OmniWeb(
     fun loadUrl(url: String) { webView.loadUrl(url) }
 
     // ---------- login session backup / restore (survives uninstall / signature change) ----------
-    fun toast(m: String) = Toast.makeText(activity, m, Toast.LENGTH_LONG).show()
+    fun toast(m: String) = Toast.makeText(activity, Lang.t(m), Toast.LENGTH_LONG).show()
     fun pickSessionFile() = openDoc()
 
     fun exportSession(pass: String) {
@@ -146,7 +150,7 @@ class OmniWeb(
             SESSION_URLS.forEach { u -> CookieManager.getInstance().getCookie(u)?.let { cookies.put(u, it) } }
             val o = JSONObject().put("v", 1).put("cookies", cookies)
             runCatching { (JSONTokener(raw ?: "null").nextValue() as? String)?.let { o.put("ls", JSONObject(it)) } }
-            if (cookies.length() == 0 && !o.has("ls")) { toast("Belum ada sesi login untuk disimpan. Login dulu."); return@evaluateJavascript }
+            if (cookies.length() == 0 && !o.has("ls")) { toast("No login session to save yet. Log in first."); return@evaluateJavascript }
             pendingExport = SessionCrypto.encrypt(o.toString(), pass)
             createDoc("omnidex-session.bin")
         }
@@ -155,21 +159,21 @@ class OmniWeb(
     fun writeExport(uri: Uri) {
         try {
             activity.contentResolver.openOutputStream(uri)?.use { it.write((pendingExport ?: "").toByteArray()) }
-            toast("Sesi tersimpan (terenkripsi). Simpan file ini di tempat aman.")
-        } catch (e: Exception) { toast("Gagal menyimpan: ${e.message}") }
+            toast("Session saved (encrypted). Keep this file somewhere safe.")
+        } catch (e: Exception) { toast("Failed to save: ${e.message}") }
         pendingExport = null
     }
 
     fun readImport(uri: Uri) {
         try {
             importText.value = activity.contentResolver.openInputStream(uri)?.use { String(it.readBytes()) }
-        } catch (e: Exception) { toast("Gagal membaca file: ${e.message}") }
+        } catch (e: Exception) { toast("Failed to read file: ${e.message}") }
     }
 
     /** @return error message, or null when restored. */
     fun importSession(pass: String): String? {
-        val enc = importText.value ?: return "Tidak ada file"
-        val json = try { SessionCrypto.decrypt(enc, pass) } catch (e: Exception) { return "Passphrase salah atau file rusak" }
+        val enc = importText.value ?: return "No file"
+        val json = try { SessionCrypto.decrypt(enc, pass) } catch (e: Exception) { return "Wrong passphrase or damaged file" }
         val o = JSONObject(json)
         val cm = CookieManager.getInstance()
         o.optJSONObject("cookies")?.let { c ->
@@ -181,7 +185,7 @@ class OmniWeb(
         pendingLs = o.optJSONObject("ls")?.toString()
         importText.value = null
         webView.loadUrl(OMNI_HOME)
-        toast("Sesi dipulihkan.")
+        toast("Session restored.")
         return null
     }
 
@@ -192,9 +196,9 @@ class OmniWeb(
             val old = ids.value
             val nv = OmniIds(
                 p.events, p.players,
-                lastEvent = p.events.firstOrNull { it.src == "halaman ini" }?.id ?: old.lastEvent,
-                lastPlayer = p.players.firstOrNull { it.src == "akun login" }?.id
-                    ?: p.players.firstOrNull { it.src == "halaman ini" }?.id ?: old.lastPlayer
+                lastEvent = p.events.firstOrNull { it.src == "this page" }?.id ?: old.lastEvent,
+                lastPlayer = p.players.firstOrNull { it.src == "logged-in account" }?.id
+                    ?: p.players.firstOrNull { it.src == "this page" }?.id ?: old.lastPlayer
             )
             ids.value = nv
             done?.invoke(nv)
@@ -209,9 +213,9 @@ class OmniWeb(
             val o = JSONObject(str)
             fun list(a: JSONArray?, src: String) = (0 until (a?.length() ?: 0)).map { IdCand(a!!.optString(it), src) }
             OmniIds(
-                events = (list(o.optJSONArray("ev"), "halaman ini") + list(o.optJSONArray("evLinks"), "link di halaman")).distinctBy { it.id },
-                players = (list(o.optJSONArray("pl"), "halaman ini") + list(o.optJSONArray("mine"), "akun login") +
-                    list(o.optJSONArray("plLinks"), "link di halaman")).distinctBy { it.id }
+                events = (list(o.optJSONArray("ev"), "this page") + list(o.optJSONArray("evLinks"), "links on page")).distinctBy { it.id },
+                players = (list(o.optJSONArray("pl"), "this page") + list(o.optJSONArray("mine"), "logged-in account") +
+                    list(o.optJSONArray("plLinks"), "links on page")).distinctBy { it.id }
             )
         } catch (e: Exception) { OmniIds() }
     }
@@ -381,55 +385,24 @@ class OmniWeb(
 @Composable
 fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as Activity
-    var showSettings by remember { mutableStateOf(false) }
-    var exportAsk by remember { mutableStateOf(false) }
     val popup = web.popup.value
     val url = web.currentUrl.value
+    var expanded by remember { mutableStateOf(true) }
 
     BackHandler(enabled = popup != null || web.canGoBack.value) { web.goBack() }
 
-    val eventId = web.ids.value.events.firstOrNull { it.src == "halaman ini" }?.id
+    val eventId = web.ids.value.events.firstOrNull { it.src == "this page" }?.id
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ web.goBack() }, enabled = popup != null || web.canGoBack.value) { Icon(Icons.Filled.ArrowBack, "Kembali") }
-            IconButton({ web.reload() }) { Icon(Icons.Filled.Refresh, "Muat ulang") }
-            IconButton({ web.loadUrl(OMNI_HOME) }) { Icon(Icons.Filled.Home, "Beranda") }
-            Spacer(Modifier.weight(1f))
-            TextButton({ openCustomTab(activity, url) }) { Text("Chrome") }
-            IconButton({ showSettings = true }) { Icon(Icons.Filled.Settings, "Pengaturan") }
-        }
-        if (web.progress.intValue in 1..99) LinearProgressIndicator(progress = { web.progress.intValue / 100f }, modifier = Modifier.fillMaxWidth())
-
-        if (web.loginBlocked.value) {
-            Card(Modifier.fillMaxWidth().padding(8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Google menolak login di dalam aplikasi.", style = MaterialTheme.typography.titleSmall)
-                    Row {
-                        if (!web.compatLogin.value) TextButton({ web.setCompat(true) }) { Text("Aktifkan mode kompatibel") }
-                        TextButton({ openCustomTab(activity, OMNI_HOME) }) { Text("Login lewat Chrome") }
-                        TextButton({ web.loginBlocked.value = false }) { Text("Tutup") }
-                    }
-                }
-            }
-        }
-
-        if (eventId != null) {
-            AssistChip(
-                onClick = { onOpenEvent(eventId) },
-                label = { Text("Lihat statistik event #$eventId di Tools") },
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    // the website fills the area; navigation floats above it as a glass pill
+    Box(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 6.dp)) {
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))) {
             AndroidView(factory = { web.detach() }, modifier = Modifier.fillMaxSize())
             if (popup != null) {
-                Column(Modifier.fillMaxSize().padding(top = 0.dp), verticalArrangement = Arrangement.Top) {
-                    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxSize()) {
+                    Surface(color = Color(0xFF141C2E), modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("  Jendela login", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            IconButton({ web.closePopup() }) { Icon(Icons.Filled.Close, "Tutup") }
+                            Text("  Sign-in window", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            IconButton({ web.closePopup() }) { Icon(Icons.Filled.Close, "Close") }
                         }
                     }
                     AndroidView(
@@ -439,86 +412,73 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
                 }
             }
         }
-    }
 
-    val importing = web.importText.value != null
-    if (exportAsk || importing) {
-        PassphraseDialog(
-            title = if (importing) "Passphrase file sesi" else "Buat passphrase untuk enkripsi",
-            minLen = if (importing) 1 else 4,
-            onDismiss = { exportAsk = false; web.importText.value = null }
-        ) { p ->
-            if (importing) web.importSession(p)?.let { web.toast(it) } else { web.exportSession(p); exportAsk = false }
-        }
-    }
+        if (web.progress.intValue in 1..99)
+            LinearProgressIndicator(progress = { web.progress.intValue / 100f }, modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter))
 
-    if (showSettings) {
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            confirmButton = { TextButton({ showSettings = false }) { Text("Selesai") } },
-            title = { Text("Pengaturan Omnidex") },
-            text = {
-                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Mode kompatibel login Google")
-                            Text(
-                                "Membuat WebView tampil seperti Chrome supaya Google mengizinkan login. " +
-                                    "Bukan fitur resmi Google; bisa berhenti bekerja sewaktu-waktu.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
+        // top: sign-in problem banner + event shortcut
+        Column(Modifier.align(Alignment.TopCenter).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            if (web.loginBlocked.value) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 8.dp), colors = CardDefaults.cardColors(containerColor = Color(0xE6401A22))) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Google refused sign-in inside the app.", style = MaterialTheme.typography.titleSmall)
+                        Row {
+                            if (!web.compatLogin.value) TextButton({ web.setCompat(true) }) { Text("Enable compatibility mode") }
+                            TextButton({ openCustomTab(activity, OMNI_HOME) }) { Text("Sign in with Chrome") }
+                            TextButton({ web.loginBlocked.value = false }) { Text("Close") }
                         }
-                        Switch(web.compatLogin.value, { web.setCompat(it) })
-                    }
-                    Text("Aplikasi", style = MaterialTheme.typography.titleSmall)
-                    var repoText by remember { mutableStateOf(Updater.repo(activity)) }
-                    OutlinedTextField(repoText, { repoText = it; Updater.setRepo(activity, it) }, singleLine = true,
-                        label = { Text("Repo GitHub (pemilik/nama)") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedButton({ showSettings = false; Updater.check(activity, manual = true) }, Modifier.fillMaxWidth()) {
-                        Text("Cek update (versi ${Updater.currentVersion(activity)})")
-                    }
-                    Text("Sesi login", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Cookie WebView hilang saat aplikasi di-uninstall. Simpan sesi ke file terenkripsi, lalu pulihkan setelah install ulang. " +
-                            "Terbaik-usaha: bila situs menyimpan token di tempat lain, mungkin perlu login ulang.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedButton({ exportAsk = true; showSettings = false }, Modifier.fillMaxWidth()) { Text("Simpan sesi login ke file…") }
-                    OutlinedButton({ web.pickSessionFile(); showSettings = false }, Modifier.fillMaxWidth()) { Text("Pulihkan sesi dari file…") }
-                    OutlinedButton({ web.clearSession(); showSettings = false }, Modifier.fillMaxWidth()) {
-                        Text("Logout / hapus cookie")
                     }
                 }
             }
-        )
-    }
-}
+            if (eventId != null) {
+                Text("View event #$eventId stats in Tools", Modifier.glass(RoundedCornerShape(16.dp), 0.2f)
+                    .clickable { onOpenEvent(eventId) }.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+            }
+        }
 
+        // floating navigation (collapsible)
+        Row(
+            Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 14.dp).glass(RoundedCornerShape(28.dp), 0.2f).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (expanded) {
+                GlassIconButton(Icons.Filled.ArrowBack, "Back", enabled = popup != null || web.canGoBack.value) { web.goBack() }
+                GlassIconButton(Icons.Filled.Refresh, "Reload") { web.reload() }
+                GlassIconButton(Icons.Filled.Home, "Home") { web.loadUrl(OMNI_HOME) }
+                GlassIconButton(Icons.Filled.ExitToApp, "Open in Chrome") { openCustomTab(activity, url) }
+            }
+            GlassIconButton(if (expanded) Icons.Filled.KeyboardArrowRight else Icons.Filled.Menu, "Menu") { expanded = !expanded }
+        }
+    }
+
+    // session file passphrase dialogs are owned by the Settings screen
+}
 
 /** Button + dialog to pick Player / Event IDs detected from the Omnidex WebView. */
 @Composable
 fun OmniIdButton(omni: OmniWeb, showPlayers: Boolean, onPlayer: (String) -> Unit, onEvent: (String) -> Unit) {
     var found by remember { mutableStateOf<OmniIds?>(null) }
-    OutlinedButton({ omni.scanIds { found = it } }, Modifier.fillMaxWidth()) { Text("Ambil ID dari Omnidex") }
+    OutlinedButton({ omni.scanIds { found = it } }, Modifier.fillMaxWidth()) { Text("Get IDs from Omnidex") }
     found?.let { f ->
         AlertDialog(
             onDismissRequest = { found = null },
-            title = { Text("ID dari tab Omnidex") },
-            confirmButton = { TextButton({ found = null }) { Text("Selesai") } },
+            title = { Text("IDs from the Omnidex tab") },
+            confirmButton = { TextButton({ found = null }) { Text("Done") } },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val none = f.events.isEmpty() && (!showPlayers || f.players.isEmpty())
-                    if (none) Text("Belum ada ID ditemukan. Buka halaman profil atau event di tab Omnidex (dan login), lalu coba lagi.")
+                    if (none) Text("No IDs found yet. Open a profile or event page in the Omnidex tab (and log in), then try again.")
                     if (showPlayers && f.players.isNotEmpty()) {
                         Text("Player ID", style = MaterialTheme.typography.titleSmall)
                         f.players.forEach { c ->
-                            TextButton({ onPlayer(c.id) }, Modifier.fillMaxWidth()) { Text("#${c.id}  (${c.src})") }
+                            TextButton({ onPlayer(c.id) }, Modifier.fillMaxWidth()) { Text("#${c.id}  (${Lang.t(c.src)})") }
                         }
                     }
                     if (f.events.isNotEmpty()) {
                         Text("Event ID", style = MaterialTheme.typography.titleSmall)
                         f.events.forEach { c ->
-                            TextButton({ onEvent(c.id) }, Modifier.fillMaxWidth()) { Text("#${c.id}  (${c.src})") }
+                            TextButton({ onEvent(c.id) }, Modifier.fillMaxWidth()) { Text("#${c.id}  (${Lang.t(c.src)})") }
                         }
                     }
                 }
@@ -538,6 +498,6 @@ fun PassphraseDialog(title: String, minLen: Int, onDismiss: () -> Unit, onOk: (S
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
         },
         confirmButton = { TextButton({ if (v.length >= minLen) onOk(v) }, enabled = v.length >= minLen) { Text("OK") } },
-        dismissButton = { TextButton(onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
     )
 }

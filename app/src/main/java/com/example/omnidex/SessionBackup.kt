@@ -27,7 +27,7 @@ object SessionCrypto {
     }
 
     fun decrypt(text: String, pass: String): String {
-        require(text.trim().startsWith(PREFIX)) { "Bukan file sesi Omnidex" }
+        require(text.trim().startsWith(PREFIX)) { "Not an Omnidex session file" }
         val all = Base64.decode(text.trim().removePrefix(PREFIX), Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key(pass, all.copyOfRange(0, 16)), GCMParameterSpec(128, all.copyOfRange(16, 28)))

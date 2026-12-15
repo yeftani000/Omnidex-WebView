@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -120,7 +121,7 @@ fun CardsScreen() {
             hasMore = root.optBoolean("has_more", false)
             total = root.optInt("total_cards", results.size)
         } catch (e: Exception) {
-            if (myGen == gen) error = "Gagal memuat kartu: ${e.message}"
+            if (myGen == gen) error = "Failed to load cards: ${e.message}"
         }
         if (myGen == gen) loading = false
     }
@@ -147,28 +148,28 @@ fun CardsScreen() {
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp)) {
         OutlinedTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-            label = { Text("Cari kartu (nama)") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Filled.Close, "Hapus") } }
+            label = { Text("Search cards (name)") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Filled.Close, "Delete") } }
         )
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterMenu("Set", setSel,
                 sets.map { it.optString("name") to it.optString("uuid") }) { setSel = it }
-            FilterMenu("Tipe", typeSel, opts("type")) { typeSel = it }
-            FilterMenu("Elemen", elementSel, opts("element")) { elementSel = it }
+            FilterMenu("Type", typeSel, opts("type")) { typeSel = it }
+            FilterMenu("Element", elementSel, opts("element")) { elementSel = it }
             FilterMenu("Class", classSel, opts("class")) { classSel = it }
             val info = remember(cacheInfo, results.size) { ThumbCache.count() to ThumbCache.sizeBytes() / 1024 }
-            AssistChip({ ThumbCache.clear(); cacheInfo++ }, { Text("Cache ${info.first} gbr • ${info.second} KB (hapus)") })
+            AssistChip({ ThumbCache.clear(); cacheInfo++ }, { Text("Cache ${info.first} imgs • ${info.second} KB (clear)") })
             if (setSel != null || typeSel != null || elementSel != null || classSel != null)
                 AssistChip({ setSel = null; typeSel = null; elementSel = null; classSel = null }, { Text("Reset filter") })
         }
         error?.let {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                TextButton({ scope.launch { fetch(if (results.isEmpty()) 1 else page + 1) } }) { Text("Coba lagi") }
+                TextButton({ scope.launch { fetch(if (results.isEmpty()) 1 else page + 1) } }) { Text("Try again") }
             }
         }
-        if (!loading && error == null) Text("${results.size} / $total kartu", style = MaterialTheme.typography.labelMedium,
+        if (!loading && error == null) Text("${results.size} / $total cards", style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
 
         LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -176,10 +177,10 @@ fun CardsScreen() {
             // skeleton rows: first load (8) or while fetching the next page (3)
             if (loading) items(if (results.isEmpty()) 8 else 3) { Column { CardRowSkeleton(); HorizontalDivider() } }
             if (!loading && !hasMore && results.isNotEmpty()) item {
-                Text("Semua kartu sudah dimuat.", Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.labelMedium)
+                Text("All cards loaded.", Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.labelMedium)
             }
             if (!loading && results.isEmpty() && error == null) item {
-                Text("Tidak ada kartu ditemukan.", Modifier.padding(16.dp))
+                Text("No cards found.", Modifier.padding(16.dp))
             }
         }
     }
@@ -197,7 +198,7 @@ private fun FilterMenu(label: String, selected: String?, options: List<Pair<Stri
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) }
         )
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text("Semua") }, { onPick(null); open = false })
+            DropdownMenuItem({ Text("All") }, { onPick(null); open = false })
             options.forEach { (t, v) -> DropdownMenuItem({ Text(t) }, { onPick(v); open = false }) }
         }
     }
@@ -231,10 +232,10 @@ private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Uni
     val image = imgUrl(editions.getOrNull(edIdx)?.str("image"))
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220)) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    IconButton(onDismiss) { Icon(Icons.Filled.ArrowBack, "Tutup") }
+                    IconButton(onDismiss) { Icon(Icons.Filled.ArrowBack, "Close") }
                     Text(c.optString("name"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -267,13 +268,13 @@ private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Uni
                     c.optJSONObject("legality")?.let { lg ->
                         val items = lg.keys().asSequence().map { k -> "${k.pretty()}: limit ${lg.opt(k)}" }.toList()
                         if (items.isNotEmpty()) {
-                            Text("Legalitas", style = MaterialTheme.typography.titleSmall)
+                            Text("Legality", style = MaterialTheme.typography.titleSmall)
                             Text(items.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
                         }
                     }
 
                     if (editions.isNotEmpty()) {
-                        Text("Edisi (ketuk untuk ganti gambar)", style = MaterialTheme.typography.titleSmall)
+                        Text("Editions (tap to change image)", style = MaterialTheme.typography.titleSmall)
                         editions.forEachIndexed { i, e ->
                             val s = e.optJSONObject("set")
                             val rr = rarity[e.optInt("rarity", -1)] ?: ""
@@ -288,7 +289,7 @@ private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Uni
 
                     val refs = c.optJSONArray("references")?.objs().orEmpty()
                     if (refs.isNotEmpty()) {
-                        Text("Terkait", style = MaterialTheme.typography.titleSmall)
+                        Text("Related", style = MaterialTheme.typography.titleSmall)
                         Text(refs.joinToString(", ") { "${it.optString("name")} (${it.optString("kind").pretty()})" }, style = MaterialTheme.typography.bodySmall)
                     }
                 }

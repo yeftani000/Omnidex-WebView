@@ -40,3 +40,7 @@ Omnidex tab -> Settings -> *Cek update*. The app reads `releases/latest` of the 
 on GitHub Actions builds, editable in Settings), compares the tag (`v1.2`) with the installed version, downloads the APK
 and opens the system installer. It also checks silently at most every 12 hours. Requirements: public repo, tags like `v1.2`,
 APK attached to the release (the workflow does this), and "install unknown apps" allowed for this app once.
+
+## Language & theme
+- UI is English by default; Settings -> Language switches to Bahasa Indonesia (`Strings.kt`: add `"English" to "Indonesia"` pairs to translate more).
+- Glass theme (`Glass.kt`): gradient + soft blobs background, translucent panels, floating bottom navigation, floating Omnidex controls.

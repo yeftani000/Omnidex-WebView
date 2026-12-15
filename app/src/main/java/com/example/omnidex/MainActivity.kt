@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ThumbCache.init(applicationContext)
+        Lang.init(applicationContext)
         omni = OmniWeb(
             this,
             pickFile = { intent -> filePicker.launch(intent); true },
@@ -48,12 +49,7 @@ class MainActivity : ComponentActivity() {
             createDoc = { name -> createDoc.launch(name) },
             openDoc = { openDoc.launch(arrayOf("*/*")) }
         )
-        val scheme = darkColorScheme(
-            primary = Color(0xFFE8B84A), background = Color(0xFF0B1220), surface = Color(0xFF141C2E),
-            surfaceVariant = Color(0xFF141C2E), onBackground = Color(0xFFE6E8EE), onSurface = Color(0xFFE6E8EE),
-            onPrimary = Color(0xFF0B1220), secondaryContainer = Color(0xFF26324D)
-        )
-        setContent { MaterialTheme(colorScheme = scheme) { App(omni) } }
+        setContent { MaterialTheme(colorScheme = GlassColors) { GlassBackground { App(omni) } } }
         handleIntent(intent)
     }
 
@@ -74,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun App(omni: OmniWeb) {
-    val TAB_OMNI = 0; val TAB_CARDS = 1; val TAB_TOOLS = 2; val TAB_LIFE = 3; val TAB_RULES = 4
+    val TAB_OMNI = 0; val TAB_CARDS = 1; val TAB_TOOLS = 2; val TAB_LIFE = 3; val TAB_RULES = 4; val TAB_SETTINGS = 5
     var tab by remember { mutableIntStateOf(TAB_OMNI) }
     var pendingEvent by remember { mutableStateOf<String?>(null) }
 
@@ -100,14 +96,12 @@ fun App(omni: OmniWeb) {
     UpdateDialogs()
     LaunchedEffect(Unit) { Updater.autoCheck(activity) }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-        if (tab != TAB_LIFE) NavigationBar {
-            NavigationBarItem(tab == TAB_OMNI, { tab = TAB_OMNI }, { Icon(Icons.Filled.Home, null) }, label = { Text("Omnidex") })
-            NavigationBarItem(tab == TAB_CARDS, { tab = TAB_CARDS }, { Icon(Icons.Filled.Search, null) }, label = { Text("Kartu") })
-            NavigationBarItem(tab == TAB_TOOLS, { tab = TAB_TOOLS }, { Icon(Icons.Filled.Person, null) }, label = { Text("Tools") })
-            NavigationBarItem(tab == TAB_LIFE, { tab = TAB_LIFE }, { Icon(Icons.Filled.Favorite, null) }, label = { Text("Life") })
-            NavigationBarItem(tab == TAB_RULES, { tab = TAB_RULES }, { Icon(Icons.Filled.Info, null) }, label = { Text("Rules") })
-        }
+    val navItems = listOf(
+        NavItem("Omnidex", Icons.Filled.Home), NavItem("Cards", Icons.Filled.Search), NavItem("Tools", Icons.Filled.Person),
+        NavItem("Life", Icons.Filled.Favorite), NavItem("Rules", Icons.Filled.Info), NavItem("Settings", Icons.Filled.Settings)
+    )
+    Scaffold(containerColor = Color.Transparent, bottomBar = {
+        if (tab != TAB_LIFE) GlassNavBar(navItems.map { NavItem(Lang.t(it.label), it.icon) }, tab) { tab = it }
     }) { pad ->
         Box(Modifier.padding(pad)) {
             when (tab) {
@@ -115,7 +109,8 @@ fun App(omni: OmniWeb) {
                 TAB_CARDS -> CardsScreen()
                 TAB_TOOLS -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
                 TAB_LIFE -> LifeScreen(onExit = { tab = TAB_OMNI })
-                else -> RulesScreen()
+                TAB_RULES -> RulesScreen()
+                else -> SettingsScreen(omni)
             }
         }
     }
@@ -128,7 +123,7 @@ fun ToolsScreen(omni: OmniWeb, pendingEvent: String?, onEventConsumed: () -> Uni
     LaunchedEffect(pendingEvent) { if (pendingEvent != null) sub = 1 }
     Column(Modifier.statusBarsPadding()) {
         TabRow(selectedTabIndex = sub, containerColor = Color.Transparent) {
-            listOf("Profil", "Event", "Validator").forEachIndexed { i, t -> Tab(sub == i, { sub = i }, text = { Text(t) }) }
+            listOf("Profile", "Event", "Validator").forEachIndexed { i, t -> Tab(sub == i, { sub = i }, text = { Text(t) }) }
         }
         Box(Modifier.padding(12.dp)) {
             when (sub) {

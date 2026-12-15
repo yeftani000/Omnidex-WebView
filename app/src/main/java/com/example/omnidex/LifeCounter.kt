@@ -178,14 +178,14 @@ fun LifeScreen(onExit: () -> Unit) {
     Column(Modifier.fillMaxSize().displayCutoutPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onExit) { Icon(Icons.Filled.Close, "Keluar layar penuh") }
+            IconButton(onExit) { Icon(Icons.Filled.Close, "Exit fullscreen") }
             // tap to cycle 2 -> 3 -> 4 -> 2 players
             FilterChip(true, { state.resetPlayers(if (state.players.size >= 4) 2 else state.players.size + 1) }, { Text("${state.players.size} P") })
             Spacer(Modifier.weight(1f))
-            IconButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Icon(Icons.Filled.ArrowBack, "Undo") }
-            IconButton({ showLog = true }) { Icon(Icons.Filled.List, "Riwayat") }
-            IconButton({ showTools = true }) { Icon(Icons.Filled.Star, "Dadu / koin") }
-            IconButton({ confirmNew = true }) { Icon(Icons.Filled.Delete, "Game baru") }
+            IconButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Icon(UndoIcon, "Undo") }
+            IconButton({ showLog = true }) { Icon(Icons.Filled.List, "History") }
+            IconButton({ showTools = true }) { Icon(Icons.Filled.Star, "Dice / coin") }
+            IconButton({ confirmNew = true }) { Icon(Icons.Filled.Delete, "New game") }
         }
 
         if (state.players.size == 2) {
@@ -203,10 +203,10 @@ fun LifeScreen(onExit: () -> Unit) {
 
     if (confirmNew) AlertDialog(
         onDismissRequest = { confirmNew = false },
-        title = { Text("Game baru?") },
-        text = { Text("Damage dan semua counter direset ke 0. Nama, champion, dan level tetap.") },
+        title = { Text("New game?") },
+        text = { Text("Damage and all counters reset to 0. Names, champions and levels are kept.") },
         confirmButton = { TextButton({ state.newGame(); confirmNew = false }) { Text("Reset") } },
-        dismissButton = { TextButton({ confirmNew = false }) { Text("Batal") } }
+        dismissButton = { TextButton({ confirmNew = false }) { Text("Cancel") } }
     )
     if (showLog) LogDialog(state) { showLog = false }
     if (showTools) RandomDialog(state.players.map { it.name }) { showTools = false }
@@ -247,7 +247,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
         Box(Modifier.fillMaxSize()) {
         // background = art of the selected card (Spirit at Lv 0, champion card otherwise), cached locally as WebP
         CachedBackdrop(c.activeImage, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.40f)))
+        Box(Modifier.matchParentSize().background(Color(0x660B1220)))
         Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
@@ -264,8 +264,8 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                     Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
                     Text(c.damage.toString(), fontSize = 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                     Text(
-                        if (c.dead) "KALAH • damage ≥ Life ${c.maxLife}"
-                        else "Sisa Life ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
+                        if (c.dead) "DEFEATED • damage ≥ Life ${c.maxLife}"
+                        else "Life left ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
                         Modifier.clickable { dialog = "life" },
                         style = MaterialTheme.typography.titleSmall,
                         color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
@@ -307,13 +307,13 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
     }
 
     when (dialog) {
-        "name" -> TextDialog("Nama pemain", c.name, false, { dialog = null }) { v ->
-            state.update(i, "Nama → $v") { it.copy(name = v.ifBlank { it.name }) }; dialog = null
+        "name" -> TextDialog("Player name", c.name, false, { dialog = null }) { v ->
+            state.update(i, "Name → $v") { it.copy(name = v.ifBlank { it.name }) }; dialog = null
         }
-        "life" -> TextDialog("Life (kartu champion teratas)", c.life.toString(), true, { dialog = null }) { v ->
+        "life" -> TextDialog("Life (top champion card)", c.life.toString(), true, { dialog = null }) { v ->
             v.toIntOrNull()?.let { n -> state.update(i, "${c.name}: Life → $n") { it.copy(life = n.coerceAtLeast(1)) } }; dialog = null
         }
-        "level_manual" -> TextDialog("Lv $levelTarget — masukkan Life champion (data kartu belum ada)", c.life.toString(), true, { dialog = null }) { v ->
+        "level_manual" -> TextDialog("Lv $levelTarget — enter the champion's Life (no card data)", c.life.toString(), true, { dialog = null }) { v ->
             v.toIntOrNull()?.let { setLevel(levelTarget, it) }; dialog = null
         }
         "level_choose" -> AlertDialog(
@@ -324,31 +324,31 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                     val opts = c.optionsFor(levelTarget)
                     val src = if (levelTarget == 0) "Spirit ${c.spirit ?: ""}" else "Lineage ${c.lineage ?: ""}"
                     if (opts.isNotEmpty()) {
-                        Text("$src (data kartu):", style = MaterialTheme.typography.labelMedium)
+                        Text("$src (card data):", style = MaterialTheme.typography.labelMedium)
                         opts.forEach { l ->
                             Button({ setLevel(levelTarget, l); dialog = null }, Modifier.fillMaxWidth()) { Text("Lv $levelTarget • Life $l") }
                         }
                     } else if (c.lineage != null || c.spirit != null) {
-                        Text("Tidak ada data Lv $levelTarget untuk $src.", style = MaterialTheme.typography.bodySmall)
+                        Text("No data for Lv $levelTarget in $src.", style = MaterialTheme.typography.bodySmall)
                     }
-                    if (levelTarget == 0) OutlinedButton({ dialog = "spirit" }, Modifier.fillMaxWidth()) { Text("Ganti Spirit…") }
-                    else OutlinedButton({ dialog = "champion_level" }, Modifier.fillMaxWidth()) { Text("Ganti champion (lineage lain)…") }
-                    TextButton({ dialog = "level_manual" }, Modifier.fillMaxWidth()) { Text("Isi Life manual") }
+                    if (levelTarget == 0) OutlinedButton({ dialog = "spirit" }, Modifier.fillMaxWidth()) { Text("Change Spirit…") }
+                    else OutlinedButton({ dialog = "champion_level" }, Modifier.fillMaxWidth()) { Text("Change champion (other lineage)…") }
+                    TextButton({ dialog = "level_manual" }, Modifier.fillMaxWidth()) { Text("Enter Life manually") }
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton({ dialog = null }) { Text("Batal") } }
+            dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } }
         )
         "champion_level" -> ChampionPickDialog({ dialog = null }) { lineage, options, hints, images ->
             val life = options[levelTarget]?.firstOrNull()
             if (life != null) {
-                state.update(i, "${c.name}: ganti champion → $lineage Lv $levelTarget (Life $life)") { p ->
+                state.update(i, "${c.name}: changed champion → $lineage Lv $levelTarget (Life $life)") { p ->
                     p.copy(lineage = lineage, levelOptions = options, counterHints = hints, levelImages = images, level = levelTarget, life = life)
                 }
                 dialog = null
             } else {
                 // new lineage has no data for that level -> store lineage, ask Life manually
-                state.update(i, "${c.name}: ganti champion → $lineage") { p -> p.copy(lineage = lineage, levelOptions = options, counterHints = hints, levelImages = images) }
+                state.update(i, "${c.name}: changed champion → $lineage") { p -> p.copy(lineage = lineage, levelOptions = options, counterHints = hints, levelImages = images) }
                 dialog = "level_manual"
             }
         }
@@ -374,7 +374,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
             if (ct == null) dialog = null
             else CounterEditDialog(ct, { dialog = null },
                 onRename = { n -> state.update(i, "${c.name}: ${ct.name} → $n") { p -> p.withCounter(counterIdx) { it.copy(name = n) } }; dialog = null },
-                onDelete = { state.update(i, "${c.name}: hapus counter ${ct.name}") { p -> p.copy(counters = p.counters.filterIndexed { x, _ -> x != counterIdx }) }; dialog = null })
+                onDelete = { state.update(i, "${c.name}: removed counter ${ct.name}") { p -> p.copy(counters = p.counters.filterIndexed { x, _ -> x != counterIdx }) }; dialog = null })
         }
     }
 }
@@ -397,7 +397,7 @@ private fun CounterChip(ct: Counter, onMinus: () -> Unit, onPlus: () -> Unit, on
 private fun PickerButton(label: String, value: String?, modifier: Modifier, onClick: () -> Unit) {
     if (value == null) {
         Button(onClick, modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text("+ Pilih $label", maxLines = 1, fontWeight = FontWeight.Bold)
+            Text("+ Choose $label", maxLines = 1, fontWeight = FontWeight.Bold)
         }
     } else {
         FilledTonalButton(onClick, modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
@@ -440,7 +440,7 @@ private fun TextDialog(title: String, initial: String, numeric: Boolean, onDismi
                 keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text))
         },
         confirmButton = { TextButton({ onOk(v.trim()) }) { Text("OK") } },
-        dismissButton = { TextButton(onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
     )
 }
 
@@ -459,18 +459,18 @@ private fun CounterAddDialog(hints: List<String>, used: List<String>, existing: 
         }
     }
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Tambah counter") },
+        onDismissRequest = onDismiss, title = { Text("Add counter") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                group("Dari kartu champion (tap untuk tambah)", fromChampion)
-                group("Counter resmi (Comprehensive Rules)", official)
-                group("Sudah dipakai di game ini", others)
-                OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Nama counter (kosong = Counter generic)") })
+                group("From the champion's cards (tap to add)", fromChampion)
+                group("Official counters (Comprehensive Rules)", official)
+                group("Already used in this game", others)
+                OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Counter name (empty = generic Counter)") })
             }
         },
         // blank name -> generic "Counter" (numbered when one already exists)
-        confirmButton = { TextButton({ onOk(v.trim().ifBlank { genericName(existing) }) }) { Text(if (v.isBlank()) "Tambah (generic)" else "Tambah") } },
-        dismissButton = { TextButton(onDismiss) { Text("Batal") } }
+        confirmButton = { TextButton({ onOk(v.trim().ifBlank { genericName(existing) }) }) { Text(if (v.isBlank()) "Add (generic)" else "Add") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
     )
 }
 
@@ -486,9 +486,9 @@ private fun CounterEditDialog(ct: Counter, onDismiss: () -> Unit, onRename: (Str
     var v by remember { mutableStateOf(ct.name) }
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text("Counter: ${ct.name}") },
-        text = { OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Nama") }) },
-        confirmButton = { TextButton({ if (v.isNotBlank()) onRename(v.trim()) }) { Text("Simpan") } },
-        dismissButton = { TextButton(onDelete) { Text("Hapus", color = MaterialTheme.colorScheme.error) } }
+        text = { OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Name") }) },
+        confirmButton = { TextButton({ if (v.isNotBlank()) onRename(v.trim()) }) { Text("Save") } },
+        dismissButton = { TextButton(onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) } }
     )
 }
 
@@ -513,7 +513,7 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
     LaunchedEffect(Unit) {
         if (lineageCache == null) {
             try { lineageCache = Api.championLineages().sortedBy { it.optString("name") }; all = lineageCache!! }
-            catch (e: Exception) { err = "Gagal memuat daftar champion: ${e.message}" }
+            catch (e: Exception) { err = "Failed to load champion list: ${e.message}" }
             loading = false
         }
     }
@@ -540,7 +540,7 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
                         if (lvl !in images) cardImageUrl(d)?.let { images[lvl] = it }
                     }
                 }
-                if (opts.isEmpty()) err = "Data Life tidak ditemukan untuk ${lin.optString("name")}."
+                if (opts.isEmpty()) err = "Life data not found for ${lin.optString("name")}."
                 else onPicked(lin.optString("name"), opts.mapValues { it.value.sorted() }, hints.toList(), images)
             } catch (e: Exception) { err = e.message ?: "Error" }
             loading = false
@@ -549,10 +549,10 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
 
     val shown = remember(q, all) { all.filter { q.isBlank() || it.optString("name").contains(q, true) } }
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Pilih champion") },
+        onDismissRequest = onDismiss, title = { Text("Choose champion") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Cari, mis. Lorraine / Merlin") })
+                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search, e.g. Lorraine / Merlin") })
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 LazyColumn(Modifier.heightIn(max = 300.dp)) {
@@ -563,7 +563,7 @@ private fun ChampionPickDialog(onDismiss: () -> Unit, onPicked: (String, Map<Int
                 }
             }
         },
-        confirmButton = {}, dismissButton = { TextButton(onDismiss) { Text("Tutup") } }
+        confirmButton = {}, dismissButton = { TextButton(onDismiss) { Text("Close") } }
     )
 }
 
@@ -583,14 +583,14 @@ private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int, Stri
                     lv0 = cards.filter { it.intStat("level") == 0 && (it.intStat("life") ?: 0) > 0 }
                 }
                 val res = lv0.map { Triple(it.optString("name"), it.intStat("life") ?: 0, cardImageUrl(it)) }.distinctBy { it.first to it.second }.sortedBy { it.first }
-                if (res.isEmpty()) err = "Data Spirit tidak ditemukan. Isi Life manual (tap teks Sisa Life)."
+                if (res.isEmpty()) err = "Spirit data not found. Enter Life manually (tap the Life left text)."
                 else { spiritCache = res; list = res }
-            } catch (e: Exception) { err = "Gagal memuat Spirit: ${e.message}" }
+            } catch (e: Exception) { err = "Failed to load Spirits: ${e.message}" }
             loading = false
         }
     }
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Pilih Spirit (Lv 0)") },
+        onDismissRequest = onDismiss, title = { Text("Choose Spirit (Lv 0)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -607,7 +607,7 @@ private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int, Stri
                 }
             }
         },
-        confirmButton = {}, dismissButton = { TextButton(onDismiss) { Text("Tutup") } }
+        confirmButton = {}, dismissButton = { TextButton(onDismiss) { Text("Close") } }
     )
 }
 
@@ -625,13 +625,13 @@ private fun cardImageUrl(c: JSONObject): String? {
 @Composable
 private fun LogDialog(state: LifeState, onDismiss: () -> Unit) {
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Riwayat") },
+        onDismissRequest = onDismiss, title = { Text("History") },
         text = {
-            if (state.log.isEmpty()) Text("Belum ada perubahan.")
+            if (state.log.isEmpty()) Text("No changes yet.")
             else LazyColumn(Modifier.heightIn(max = 360.dp)) { items(state.log.toList()) { Text("• ${it.text}", Modifier.padding(vertical = 3.dp)) } }
         },
-        confirmButton = { TextButton(onDismiss) { Text("Tutup") } },
-        dismissButton = { TextButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Text("Undo terakhir") } }
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+        dismissButton = { TextButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Text("Undo last") } }
     )
 }
 
@@ -639,17 +639,17 @@ private fun LogDialog(state: LifeState, onDismiss: () -> Unit) {
 private fun RandomDialog(names: List<String>, onDismiss: () -> Unit) {
     var out by remember { mutableStateOf("—") }
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Dadu & koin") },
+        onDismissRequest = onDismiss, title = { Text("Dice & coin") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(out, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button({ out = "D6: ${Random.nextInt(1, 7)}" }) { Text("D6") }
-                    Button({ out = if (Random.nextBoolean()) "Kepala" else "Ekor" }) { Text("Koin") }
-                    Button({ out = "Giliran pertama: ${names.random()}" }) { Text("Pemain acak") }
+                    Button({ out = if (Random.nextBoolean()) "Heads" else "Tails" }) { Text("Coin") }
+                    Button({ out = "First turn: ${names.random()}" }) { Text("Random player") }
                 }
             }
         },
-        confirmButton = { TextButton(onDismiss) { Text("Tutup") } }
+        confirmButton = { TextButton(onDismiss) { Text("Close") } }
     )
 }

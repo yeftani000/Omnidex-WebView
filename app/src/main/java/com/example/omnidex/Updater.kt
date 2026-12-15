@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +77,7 @@ object Updater {
     fun check(ctx: Context, manual: Boolean) {
         val repo = repo(ctx)
         if (!repo.contains("/") || repo.startsWith("OWNER/")) {
-            if (manual) state.value = UpdateState.Failed("Repo GitHub belum diatur. Isi di Pengaturan (format: pemilik/nama-repo).")
+            if (manual) state.value = UpdateState.Failed("GitHub repo not set. Enter it in Settings (format: owner/repo).")
             return
         }
         if (manual) state.value = UpdateState.Checking
@@ -93,7 +92,7 @@ object Updater {
                     else -> UpdateState.Idle
                 }
             } catch (e: Exception) {
-                state.value = if (manual) UpdateState.Failed(e.message ?: "Gagal memeriksa update") else UpdateState.Idle
+                state.value = if (manual) UpdateState.Failed(e.message ?: "Failed to check for updates") else UpdateState.Idle
             }
         }
     }
@@ -102,7 +101,7 @@ object Updater {
         val req = Request.Builder().url("https://api.github.com/repos/$repo/releases/latest")
             .header("Accept", "application/vnd.github+json").build()
         client.newCall(req).execute().use { r ->
-            if (r.code == 404) throw Exception("Rilis tidak ditemukan. Pastikan repo publik dan sudah ada GitHub Release.")
+            if (r.code == 404) throw Exception("Release not found. Make sure the repo is public and has a GitHub Release.")
             if (!r.isSuccessful) throw Exception("GitHub HTTP ${r.code}")
             val o = JSONObject(r.body?.string().orEmpty())
             val assets = o.optJSONArray("assets")?.objs().orEmpty().filter { it.optString("name").endsWith(".apk") }
@@ -123,8 +122,8 @@ object Updater {
                     val dir = File(activity.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                     val out = File(dir, "update.apk")
                     client.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { r ->
-                        if (!r.isSuccessful) throw Exception("Unduh gagal (HTTP ${r.code})")
-                        val body = r.body ?: throw Exception("Respons kosong")
+                        if (!r.isSuccessful) throw Exception("Download failed (HTTP ${r.code})")
+                        val body = r.body ?: throw Exception("Empty response")
                         val total = body.contentLength().takeIf { it > 0 } ?: info.size
                         var done = 0L; var lastPct = -1
                         body.byteStream().use { input ->
@@ -145,7 +144,7 @@ object Updater {
                 }
                 install(activity, file)
             } catch (e: Exception) {
-                state.value = UpdateState.Failed(e.message ?: "Unduh gagal")
+                state.value = UpdateState.Failed(e.message ?: "Download failed")
             }
         }
     }
@@ -171,36 +170,36 @@ fun UpdateDialogs() {
     val dismiss = { Updater.state.value = UpdateState.Idle }
     when (val s = Updater.state.value) {
         UpdateState.Idle -> {}
-        UpdateState.Checking -> AlertDialog(onDismissRequest = dismiss, title = { Text("Memeriksa update…") },
+        UpdateState.Checking -> AlertDialog(onDismissRequest = dismiss, title = { Text("Checking for updates…") },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
-        is UpdateState.UpToDate -> AlertDialog(onDismissRequest = dismiss, title = { Text("Sudah versi terbaru") },
-            text = { Text("Versi terpasang: ${s.current}") }, confirmButton = { TextButton(dismiss) { Text("OK") } })
+        is UpdateState.UpToDate -> AlertDialog(onDismissRequest = dismiss, title = { Text("You're up to date") },
+            text = { Text("Installed version: ${s.current}") }, confirmButton = { TextButton(dismiss) { Text("OK") } })
         is UpdateState.Available -> AlertDialog(
-            onDismissRequest = dismiss, title = { Text("Update tersedia: ${s.info.tag}") },
+            onDismissRequest = dismiss, title = { Text("Update available: ${s.info.tag}") },
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Terpasang ${s.current} → ${s.info.tag}" + if (s.info.size > 0) "  (${"%.1f".format(s.info.size / 1048576.0)} MB)" else "",
-                        style = MaterialTheme.typography.bodyMedium)
+                    Text("Installed ${s.current} → ${s.info.tag}", style = MaterialTheme.typography.bodyMedium)
+                    if (s.info.size > 0) Text("Installed size: ${"%.1f".format(s.info.size / 1048576.0)} MB", style = MaterialTheme.typography.bodySmall)
                     if (s.info.notes.isNotBlank()) Text(s.info.notes.take(1500), style = MaterialTheme.typography.bodySmall)
-                    Text("Pembaruan menimpa aplikasi lama; login dan data tetap ada.", style = MaterialTheme.typography.labelSmall)
+                    Text("The update installs over the old app; your login and data are kept.", style = MaterialTheme.typography.labelSmall)
                 }
             },
-            confirmButton = { TextButton({ Updater.downloadAndInstall(activity, s.info) }) { Text("Unduh & pasang") } },
+            confirmButton = { TextButton({ Updater.downloadAndInstall(activity, s.info) }) { Text("Download & install") } },
             dismissButton = {
                 Column {
-                    TextButton({ openCustomTab(activity, s.info.pageUrl); dismiss() }) { Text("Lihat di GitHub") }
-                    TextButton(dismiss) { Text("Nanti") }
+                    TextButton({ openCustomTab(activity, s.info.pageUrl); dismiss() }) { Text("View on GitHub") }
+                    TextButton(dismiss) { Text("Later") }
                 }
             }
         )
-        is UpdateState.Downloading -> AlertDialog(onDismissRequest = {}, title = { Text("Mengunduh update… ${s.percent}%") },
+        is UpdateState.Downloading -> AlertDialog(onDismissRequest = {}, title = { Text("Downloading update… ${s.percent}%") },
             text = { LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth()) }, confirmButton = {})
         is UpdateState.NeedPermission -> AlertDialog(
-            onDismissRequest = dismiss, title = { Text("Izinkan pemasangan") },
-            text = { Text("Aktifkan “Izinkan dari sumber ini” untuk Omnidex GA di pengaturan yang terbuka, kembali ke aplikasi, lalu tekan Lanjut.") },
-            confirmButton = { TextButton({ Updater.install(activity, s.file) }) { Text("Lanjut") } },
-            dismissButton = { TextButton(dismiss) { Text("Batal") } })
-        is UpdateState.Failed -> AlertDialog(onDismissRequest = dismiss, title = { Text("Update gagal") },
+            onDismissRequest = dismiss, title = { Text("Allow installation") },
+            text = { Text("Turn on “Allow from this source” for Omnidex GA in the settings that open, go back to the app, then tap Continue.") },
+            confirmButton = { TextButton({ Updater.install(activity, s.file) }) { Text("Continue") } },
+            dismissButton = { TextButton(dismiss) { Text("Cancel") } })
+        is UpdateState.Failed -> AlertDialog(onDismissRequest = dismiss, title = { Text("Update failed") },
             text = { Text(s.message) }, confirmButton = { TextButton(dismiss) { Text("OK") } })
     }
 }
