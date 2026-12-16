@@ -410,7 +410,7 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
             AndroidView(factory = { web.detach() }, modifier = Modifier.fillMaxSize())
             if (popup != null) {
                 Column(Modifier.fillMaxSize()) {
-                    Surface(color = Color(0xFF141C2E), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = Color(0xFF141C2E), contentColor = Color(0xFFF1F4FF), modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("  Sign-in window", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                             IconButton({ web.closePopup() }) { Icon(Icons.Filled.Close, "Close") }

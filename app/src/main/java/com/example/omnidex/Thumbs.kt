@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
@@ -170,9 +171,9 @@ fun CachedThumb(url: String?, modifier: Modifier) {
 
 /** Card art as a dimmed, top-aligned backdrop (uses the same local WebP cache, a bit larger than list thumbnails). */
 @Composable
-fun CachedBackdrop(url: String?, modifier: Modifier, alpha: Float = 0.8f) {
-    val bmp by produceState(initialValue = url?.let { ThumbCache.peek(it, 560) }, url) {
-        value = if (url == null) null else ThumbCache.get(url, 560)
+fun CachedBackdrop(url: String?, modifier: Modifier, alpha: Float = 0.85f) {
+    val bmp by produceState(initialValue = url?.let { ThumbCache.peek(it, 720) }, url) {
+        value = if (url == null) null else ThumbCache.get(url, 720)
     }
-    bmp?.let { Image(it.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -0.45f), alpha = alpha) }
+    bmp?.let { Image(it.asImageBitmap(), null, modifier.graphicsLayer { scaleX = 1.35f; scaleY = 1.35f }, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -0.83f), alpha = alpha) }
 }

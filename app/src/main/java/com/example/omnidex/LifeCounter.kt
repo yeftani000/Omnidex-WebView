@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -258,7 +259,8 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
         CachedBackdrop(c.activeImage, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x590B1220), Color(0x330B1220), Color(0x8C0B1220)))))
         Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Color(0x80101830)).padding(horizontal = 10.dp, vertical = 4.dp)) {
                 Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
                 Text("Lv ${c.level}", style = MaterialTheme.typography.titleMedium)
             }
@@ -269,7 +271,8 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
             }
 
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x73101830)).padding(horizontal = 28.dp, vertical = 8.dp)) {
                     Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
                     AnimatedContent(
                         targetState = c.damage,
@@ -292,7 +295,8 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(-5, -1, 1, 5).forEach { n ->
-                    FilledTonalButton({ hit(n) }, Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+                    FilledTonalButton({ hit(n) }, Modifier.weight(1f), contentPadding = PaddingValues(0.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0x8C101830), contentColor = Color.White)) {
                         Text(if (n > 0) "+$n" else "−${-n}", fontSize = 20.sp)
                     }
                 }
@@ -314,7 +318,8 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                             onPlus = { state.update(i, "${c.name}: ${ct.name} +1") { p -> p.withCounter(idx) { it.copy(value = it.value + 1) } } },
                             onEdit = { counterIdx = idx; dialog = "counter_edit" })
                     }
-                    AssistChip({ dialog = "counter_add" }, { Text("+ Counter") })
+                    AssistChip({ dialog = "counter_add" }, { Text("+ Counter") },
+                        colors = AssistChipDefaults.assistChipColors(containerColor = Color(0x8C101830), labelColor = Color.White))
                 }
             }
         }
@@ -399,7 +404,7 @@ private fun Champ.withCounter(idx: Int, f: (Counter) -> Counter) =
 
 @Composable
 private fun CounterChip(ct: Counter, onMinus: () -> Unit, onPlus: () -> Unit, onEdit: () -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+    Surface(shape = RoundedCornerShape(16.dp), color = Color(0x8C101830), contentColor = Color.White) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onMinus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("−") }
             Text("${ct.name} ${ct.value}", Modifier.clickable(onClick = onEdit), style = MaterialTheme.typography.labelLarge)
@@ -415,7 +420,8 @@ private fun PickerButton(label: String, value: String?, modifier: Modifier, onCl
             Text("+ Choose $label", maxLines = 1, fontWeight = FontWeight.Bold)
         }
     } else {
-        FilledTonalButton(onClick, modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+        FilledTonalButton(onClick, modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0x8C101830), contentColor = Color.White)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 Text(value, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
@@ -426,7 +432,7 @@ private fun PickerButton(label: String, value: String?, modifier: Modifier, onCl
 
 @Composable
 private fun ModChip(mod: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+    Surface(shape = RoundedCornerShape(16.dp), color = Color(0x8C101830), contentColor = Color.White) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onMinus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("−") }
             Text("Life ${if (mod > 0) "+" else ""}$mod", style = MaterialTheme.typography.labelLarge,
@@ -438,10 +444,12 @@ private fun ModChip(mod: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
 
 @Composable
 private fun Stepper(label: String, onMinus: () -> Unit, onPlus: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onMinus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp)) { Text("−") }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0x66101830))) {
+        OutlinedButton(onMinus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0x8C101830), contentColor = Color.White)) { Text("−") }
         Text(label, Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onPlus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp)) { Text("+") }
+        OutlinedButton(onPlus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0x8C101830), contentColor = Color.White)) { Text("+") }
     }
 }
 

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.background
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.chrisbanes.haze.HazeState
@@ -36,59 +37,8 @@ class MainActivity : ComponentActivity() {
         omni.onLocationResult(res.values.any { it })
     }
 
-    private fun crashFile() = java.io.File(filesDir, "last_crash.txt")
-
-    /** Saves any uncaught exception to a file so it can be shown (and copied) on the next launch. */
-    private fun installCrashLogger() {
-        val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            try { crashFile().writeText("Thread: ${t.name}\n" + android.util.Log.getStackTraceString(e)) } catch (_: Throwable) {}
-            prev?.uncaughtException(t, e)
-        }
-    }
-
-    private fun showCrashScreen(text: String) {
-        val tv = android.widget.TextView(this).apply {
-            this.text = text; textSize = 11f; setTextIsSelectable(true)
-            setTextColor(android.graphics.Color.WHITE); setPadding(32, 32, 32, 32)
-        }
-        val scroll = android.widget.ScrollView(this).apply { addView(tv) }
-        val copy = android.widget.Button(this).apply {
-            this.text = "Copy"
-            setOnClickListener {
-                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", text))
-                android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }
-        val cont = android.widget.Button(this).apply {
-            this.text = "Dismiss & restart"
-            setOnClickListener { crashFile().delete(); recreate() }
-        }
-        val buttons = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            addView(copy, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
-            addView(cont, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        val root = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setBackgroundColor(android.graphics.Color.parseColor("#0B1220"))
-            setPadding(0, 96, 0, 48)
-            addView(android.widget.TextView(context).apply {
-                this.text = "Omnidex crashed last time. Tap Copy and send this to Claude:"
-                setTextColor(android.graphics.Color.YELLOW); setPadding(32, 0, 32, 16)
-            })
-            addView(scroll, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(buttons)
-        }
-        setContentView(root)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        installCrashLogger()
-        val prevCrash = crashFile().takeIf { it.exists() }?.readText()
-        if (prevCrash != null) { showCrashScreen(prevCrash); return }
         // edge-to-edge: the gradient runs under the (transparent) system bars
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -113,7 +63,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MaterialTheme(colorScheme = GlassColors) {
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides BounceIndication) { App(omni) }
+                // Surface supplies the light content colour; without it Text/Icon default to black on the dark glass
+                Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides BounceIndication) { App(omni) }
+                }
             }
         }
         handleIntent(intent)
@@ -129,9 +82,9 @@ class MainActivity : ComponentActivity() {
         if (data.host == "omni.gatcg.com") omni.loadUrl(data.toString())
     }
 
-    override fun onPause() { super.onPause(); if (::omni.isInitialized) omni.onPause() }
-    override fun onResume() { super.onResume(); if (::omni.isInitialized) omni.onResume() }
-    override fun onDestroy() { if (::omni.isInitialized) omni.destroy(); super.onDestroy() }
+    override fun onPause() { super.onPause(); omni.onPause() }
+    override fun onResume() { super.onResume(); omni.onResume() }
+    override fun onDestroy() { omni.destroy(); super.onDestroy() }
 }
 
 @Composable
@@ -186,6 +139,9 @@ fun App(omni: OmniWeb) {
             }
         }
         if (tab != TAB_LIFE) {
+            // soft dark fade so scrolling text never collides with the system navigation buttons
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navInset + 44.dp)
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xD90B1220)))))
             GlassNavBar(navItems.map { NavItem(Lang.t(it.label), it.icon) }, tab, hazeState, Modifier.align(Alignment.BottomCenter)) { tab = it }
         }
     }

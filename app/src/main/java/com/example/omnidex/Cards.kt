@@ -232,7 +232,7 @@ private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Uni
     val image = imgUrl(editions.getOrNull(edIdx)?.str("image"))
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220), contentColor = Color(0xFFF1F4FF)) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
                     IconButton(onDismiss) { Icon(Icons.Filled.ArrowBack, "Close") }
