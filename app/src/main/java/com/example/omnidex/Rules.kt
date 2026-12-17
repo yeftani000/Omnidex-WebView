@@ -350,12 +350,16 @@ fun RulesScreen() {
     BackHandler(enabled = stack.isNotEmpty()) { stack = stack.dropLast(1) }
 
     val current = stack.lastOrNull()
-    if (current != null) {
-        RulePage(repo, current, entries, onBack = { stack = stack.dropLast(1) }, onLink = { open(it) },
-            focus = query.takeIf { it.length >= 2 })
-        return
+    val wide = isWide()
+    val pageUi: @Composable () -> Unit = {
+        current?.let {
+            RulePage(repo, it, entries, onBack = { stack = stack.dropLast(1) }, onLink = { open(it) },
+                focus = query.takeIf { q -> q.length >= 2 }, topInset = !wide)
+        }
     }
+    if (!wide && current != null) { pageUi(); return }
 
+    val listUi: @Composable () -> Unit = {
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -423,6 +427,17 @@ fun RulesScreen() {
             items(entries.size) { i -> RuleRow(entries[i], entries[i].depth) { open(entries[i].url) } }
         }
     }
+    }
+    if (wide) {
+        // tablet: table of contents on the left, page on the right
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(0.38f).fillMaxHeight()) { listUi() }
+            Box(Modifier.weight(0.62f).fillMaxHeight().statusBarsPadding().padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
+                .glass(RoundedCornerShape(24.dp), 0.10f)) {
+                if (current != null) pageUi() else Text("Select a rule page", Modifier.align(Alignment.Center))
+            }
+        }
+    } else listUi()
 }
 
 @Composable
@@ -434,7 +449,7 @@ private fun RuleRow(e: RuleEntry, depth: Int, onClick: () -> Unit) {
 }
 
 @Composable
-fun RulePage(repo: RulesRepo, url: String, entries: List<RuleEntry>, onBack: () -> Unit, onLink: (String) -> Unit, focus: String?) {
+fun RulePage(repo: RulesRepo, url: String, entries: List<RuleEntry>, onBack: () -> Unit, onLink: (String) -> Unit, focus: String?, topInset: Boolean = true) {
     val isChangelog = url.substringBefore('#').endsWith("changelog.md")
     val title = entries.firstOrNull { it.url == url.substringBefore('#') }?.title ?: if (isChangelog) "Changelog" else "Rules"
     var md by remember(url) { mutableStateOf<String?>(null) }
@@ -456,7 +471,7 @@ fun RulePage(repo: RulesRepo, url: String, entries: List<RuleEntry>, onBack: () 
     val link = MaterialTheme.colorScheme.primary
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().then(if (topInset) Modifier.statusBarsPadding() else Modifier)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
             IconButton(onBack) { Icon(Icons.Filled.ArrowBack, "Back") }
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1)

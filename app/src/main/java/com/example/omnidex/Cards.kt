@@ -148,7 +148,9 @@ fun CardsScreen() {
     fun opts(key: String): List<Pair<String, String>> =
         options?.optJSONArray(key)?.objs().orEmpty().map { it.optString("text", it.optString("value")) to it.opt("value").toString() }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp)) {
+    val wide = isWide()
+    Row(Modifier.fillMaxSize()) {
+    Column(Modifier.weight(if (wide) 0.42f else 1f).fillMaxHeight().statusBarsPadding().padding(horizontal = 12.dp)) {
         OutlinedTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
             label = { Text("Search cards (name)") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -186,7 +188,18 @@ fun CardsScreen() {
         }
     }
 
-    detail?.let { CardDetail(it, options) { detail = null } }
+    if (wide) {
+        // tablet: detail pane next to the list
+        Box(Modifier.weight(0.58f).fillMaxHeight().statusBarsPadding().padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
+            .glass(RoundedCornerShape(24.dp), 0.10f)) {
+            val d = detail
+            if (d != null) CardDetailBody(d, options, { detail = null }, topInset = false)
+            else Text("Select a card", Modifier.align(Alignment.Center))
+        }
+    }
+    }
+
+    if (!wide) detail?.let { CardDetail(it, options) { detail = null } }
 }
 
 @Composable
@@ -226,6 +239,15 @@ private fun CardRow(c: JSONObject, onClick: () -> Unit) {
 
 @Composable
 private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220), contentColor = Color(0xFFF1F4FF)) {
+            CardDetailBody(c, options, onDismiss, topInset = true)
+        }
+    }
+}
+
+@Composable
+private fun CardDetailBody(c: JSONObject, options: JSONObject?, onDismiss: () -> Unit, topInset: Boolean) {
     val editions = (c.optJSONArray("result_editions") ?: c.optJSONArray("editions"))?.objs().orEmpty()
     var edIdx by remember(c) { mutableIntStateOf(0) }
     var faceIdx by remember(c) { mutableIntStateOf(0) }       // 0 = front, 1.. = other orientations
@@ -247,9 +269,9 @@ private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Uni
     val rot by animateFloatAsState(if (idx == 0) 0f else 180f, tween(550, easing = FastOutSlowInEasing), label = "flip")
     val shown = if (rot <= 90f) 0 else lastBack.coerceIn(1, maxOf(1, faces.size - 1))
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220), contentColor = Color(0xFFF1F4FF)) {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    run {
+        run {
+            Column(Modifier.fillMaxSize().then(if (topInset) Modifier.statusBarsPadding() else Modifier)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
                     IconButton(onDismiss) { Icon(Icons.Filled.ArrowBack, "Close") }
                     Text(face.optString("name"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)

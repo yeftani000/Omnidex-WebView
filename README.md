@@ -44,3 +44,8 @@ APK attached to the release (the workflow does this), and "install unknown apps"
 ## Language & theme
 - UI is English by default; Settings -> Language switches to Bahasa Indonesia (`Strings.kt`: add `"English" to "Indonesia"` pairs to translate more).
 - Glass theme (`Glass.kt`): gradient + soft blobs background, translucent panels, floating bottom navigation, floating Omnidex controls.
+
+## Phone vs tablet
+`Adaptive.kt`: `isTablet()` = smallest width >= 600dp, `isWide()` = tablet and width >= 700dp.
+Phone: floating bottom nav, single pane. Tablet: floating side rail; Cards and Rules become list + detail panes in landscape;
+Life shows a 2x2 grid with bigger controls. The calculator locks rotation (phone: portrait, tablet: current orientation); toggle with the lock icon.

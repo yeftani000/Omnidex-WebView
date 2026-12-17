@@ -176,7 +176,8 @@ class LifeState(ctx: android.content.Context) {
 }
 
 @Composable
-fun LifeScreen(onExit: () -> Unit) {
+fun LifeScreen(onExit: () -> Unit, locked: Boolean = true, onToggleLock: () -> Unit = {}) {
+    val tablet = isTablet()
     val ctx = LocalContext.current
     val state = remember { LifeState(ctx) }
     var showTools by remember { mutableStateOf(false) }
@@ -192,6 +193,7 @@ fun LifeScreen(onExit: () -> Unit) {
             // tap to cycle 2 -> 3 -> 4 -> 2 players
             FilterChip(true, { state.resetPlayers(if (state.players.size >= 4) 2 else state.players.size + 1) }, { Text("${state.players.size} P") })
             Spacer(Modifier.weight(1f))
+            IconButton(onToggleLock) { Icon(Icons.Filled.Lock, "Rotation lock", tint = if (locked) MaterialTheme.colorScheme.primary else LocalContentColor.current.copy(alpha = 0.45f)) }
             IconButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Icon(UndoIcon, "Undo") }
             IconButton({ showLog = true }) { Icon(Icons.Filled.List, "History") }
             IconButton({ showTools = true }) { Icon(Icons.Filled.Star, "Dice / coin") }
@@ -203,6 +205,19 @@ fun LifeScreen(onExit: () -> Unit) {
             Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlayerPanel(state, 1, Modifier.weight(1f).fillMaxWidth().rotate(180f))
                 PlayerPanel(state, 0, Modifier.weight(1f).fillMaxWidth())
+            }
+        } else if (tablet) {
+            // tablet flat on a table: players on the top edge are rotated, 2 x 2 grid
+            val n = state.players.size
+            val top = if (n == 3) listOf(2, 1) else listOf(3, 1)
+            val bottom = if (n == 3) listOf(0) else listOf(0, 2)
+            Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    top.forEach { PlayerPanel(state, it, Modifier.weight(1f).fillMaxHeight().rotate(180f)) }
+                }
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    bottom.forEach { PlayerPanel(state, it, Modifier.weight(1f).fillMaxHeight()) }
+                }
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -225,6 +240,7 @@ fun LifeScreen(onExit: () -> Unit) {
 @Composable
 fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
     val c = state.players[i]
+    val big = isTablet()
     val accent = Color(PLAYER_COLORS[i % PLAYER_COLORS.size])
     var pending by remember { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -280,7 +296,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                             if (targetState > initialState) (slideInVertically { -it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { it / 2 } + fadeOut())
                             else (slideInVertically { it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
                         }, label = "damage"
-                    ) { d -> Text(d.toString(), fontSize = 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+                    ) { d -> Text(d.toString(), fontSize = if (big) 96.sp else 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
                     Text(
                         if (c.dead) "DEFEATED • damage ≥ Life ${c.maxLife}"
                         else "Life left ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
@@ -295,7 +311,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(-5, -1, 1, 5).forEach { n ->
-                    FilledTonalButton({ hit(n) }, Modifier.weight(1f), contentPadding = PaddingValues(0.dp),
+                    FilledTonalButton({ hit(n) }, Modifier.weight(1f).height(if (big) 56.dp else 40.dp), contentPadding = PaddingValues(0.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0x8C101830), contentColor = Color.White)) {
                         Text(if (n > 0) "+$n" else "−${-n}", fontSize = 20.sp)
                     }

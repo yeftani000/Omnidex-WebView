@@ -92,6 +92,9 @@ fun App(omni: OmniWeb) {
     val TAB_OMNI = 0; val TAB_CARDS = 1; val TAB_TOOLS = 2; val TAB_LIFE = 3; val TAB_RULES = 4; val TAB_SETTINGS = 5
     var tab by remember { mutableIntStateOf(TAB_OMNI) }
     var pendingEvent by remember { mutableStateOf<String?>(null) }
+    val tablet = isTablet()
+    val ctxPrefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("omnidex", 0)
+    var lifeLock by remember { mutableStateOf(ctxPrefs.getBoolean("life_lock", true)) }
 
     // keep the screen on while the life counter is visible
     val activity = androidx.compose.ui.platform.LocalContext.current as android.app.Activity
@@ -112,37 +115,56 @@ fun App(omni: OmniWeb) {
         }
     }
 
+    // calculator: lock the rotation (phone -> portrait, tablet -> whatever orientation it is in now)
+    DisposableEffect(tab, lifeLock) {
+        if (tab == TAB_LIFE && lifeLock) {
+            activity.requestedOrientation = if (tablet) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        onDispose { activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+
     UpdateDialogs()
     LaunchedEffect(Unit) { Updater.autoCheck(activity) }
 
     // content scrolls UNDER the floating nav, which blurs whatever is behind it (haze)
     val hazeState = remember { HazeState() }
     val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomInset = if (tab == TAB_LIFE) 0.dp else 84.dp + navInset
+    val showNav = tab != TAB_LIFE
+    val bottomInset = if (!showNav) 0.dp else if (tablet) 8.dp + navInset else 84.dp + navInset
     val navItems = listOf(
         NavItem("Omnidex", Icons.Filled.Home), NavItem("Cards", Icons.Filled.Search), NavItem("Tools", Icons.Filled.Person),
         NavItem("Life", Icons.Filled.Favorite), NavItem("Rules", Icons.Filled.Info), NavItem("Settings", Icons.Filled.Settings)
     )
+    val navLabeled = navItems.map { NavItem(Lang.t(it.label), it.icon) }
     Box(Modifier.fillMaxSize()) {
         GlassBackground(Modifier.fillMaxSize().haze(state = hazeState)) {
             CompositionLocalProvider(LocalBottomInset provides bottomInset) {
-                Box(Modifier.fillMaxSize().imePadding()) {
-                    when (tab) {
-                        TAB_OMNI -> OmniScreen(omni) { id -> pendingEvent = id; tab = TAB_TOOLS }
-                        TAB_CARDS -> CardsScreen()
-                        TAB_TOOLS -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
-                        TAB_LIFE -> LifeScreen(onExit = { tab = TAB_OMNI })
-                        TAB_RULES -> RulesScreen()
-                        else -> SettingsScreen(omni)
+                Row(Modifier.fillMaxSize()) {
+                    if (tablet && showNav) GlassNavRail(navLabeled, tab, Modifier.align(Alignment.CenterVertically)) { tab = it }
+                    Box(Modifier.weight(1f).fillMaxHeight().imePadding()) {
+                        when (tab) {
+                            TAB_OMNI -> OmniScreen(omni) { id -> pendingEvent = id; tab = TAB_TOOLS }
+                            TAB_CARDS -> CardsScreen()
+                            TAB_TOOLS -> Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
+                                Box(Modifier.widthIn(max = 720.dp).fillMaxHeight()) { ToolsScreen(omni, pendingEvent) { pendingEvent = null } }
+                            }
+                            TAB_LIFE -> LifeScreen(onExit = { tab = TAB_OMNI }, locked = lifeLock,
+                                onToggleLock = { lifeLock = !lifeLock; ctxPrefs.edit().putBoolean("life_lock", lifeLock).apply() })
+                            TAB_RULES -> RulesScreen()
+                            else -> Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
+                                Box(Modifier.widthIn(max = 640.dp).fillMaxHeight()) { SettingsScreen(omni) }
+                            }
+                        }
                     }
                 }
             }
         }
-        if (tab != TAB_LIFE) {
+        if (showNav && !tablet) {
             // soft dark fade so scrolling text never collides with the system navigation buttons
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navInset + 44.dp)
                 .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xD90B1220)))))
-            GlassNavBar(navItems.map { NavItem(Lang.t(it.label), it.icon) }, tab, hazeState, Modifier.align(Alignment.BottomCenter)) { tab = it }
+            GlassNavBar(navLabeled, tab, hazeState, Modifier.align(Alignment.BottomCenter)) { tab = it }
         }
     }
 }
