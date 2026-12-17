@@ -1,5 +1,9 @@
 package com.example.omnidex
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -92,7 +96,6 @@ fun CardsScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<JSONObject?>(null) }
     var gen by remember { mutableIntStateOf(0) }          // invalidates in-flight requests when filters change
-    var cacheInfo by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
@@ -158,8 +161,6 @@ fun CardsScreen() {
             FilterMenu("Type", typeSel, opts("type")) { typeSel = it }
             FilterMenu("Element", elementSel, opts("element")) { elementSel = it }
             FilterMenu("Class", classSel, opts("class")) { classSel = it }
-            val info = remember(cacheInfo, results.size) { ThumbCache.count() to ThumbCache.sizeBytes() / 1024 }
-            AssistChip({ ThumbCache.clear(); cacheInfo++ }, { Text("Cache ${info.first} imgs • ${info.second} KB (clear)") })
             if (setSel != null || typeSel != null || elementSel != null || classSel != null)
                 AssistChip({ setSel = null; typeSel = null; elementSel = null; classSel = null }, { Text("Reset filter") })
         }
@@ -210,7 +211,8 @@ private fun CardRow(c: JSONObject, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         CachedThumb(c.thumb(), Modifier.width(64.dp).height(90.dp))
         Column(Modifier.weight(1f)) {
-            Text(c.optString("name"), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            val flip = (c.optJSONArray("result_editions") ?: c.optJSONArray("editions"))?.optJSONObject(0)?.optJSONArray("other_orientations")?.length()?.let { it > 0 } == true
+            Text(c.optString("name") + if (flip) "  ⇄" else "", fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(listOf(c.typeLine(), c.elementsLine()).filter { it.isNotBlank() }.joinToString(" • "),
                 style = MaterialTheme.typography.bodySmall, maxLines = 2)
             Text(c.statLine(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -226,31 +228,75 @@ private fun CardRow(c: JSONObject, onClick: () -> Unit) {
 private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Unit) {
     val editions = (c.optJSONArray("result_editions") ?: c.optJSONArray("editions"))?.objs().orEmpty()
     var edIdx by remember(c) { mutableIntStateOf(0) }
+    var faceIdx by remember(c) { mutableIntStateOf(0) }       // 0 = front, 1.. = other orientations
+    var lastBack by remember(c) { mutableIntStateOf(1) }
     val rarity = remember(options) {
         options?.optJSONArray("rarity")?.objs().orEmpty().associate { it.optInt("value") to it.optString("display", it.optString("text")) }
     }
-    val image = imgUrl(editions.getOrNull(edIdx)?.str("image"))
+    val ed = editions.getOrNull(edIdx)
+    // Every orientation the API reports for this edition (works for any double/multi-sided card, present or future).
+    val faces: List<Pair<JSONObject, String?>> = remember(c, edIdx) {
+        val list = mutableListOf<Pair<JSONObject, String?>>(c to imgUrl(ed?.str("image")))
+        ed?.optJSONArray("other_orientations")?.objs().orEmpty().forEach { o ->
+            list += o to imgUrl(o.optJSONObject("edition")?.str("image"))
+        }
+        list
+    }
+    val idx = faceIdx.coerceIn(0, faces.size - 1)
+    val face: JSONObject = faces[idx].first
+    val rot by animateFloatAsState(if (idx == 0) 0f else 180f, tween(550, easing = FastOutSlowInEasing), label = "flip")
+    val shown = if (rot <= 90f) 0 else lastBack.coerceIn(1, maxOf(1, faces.size - 1))
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220), contentColor = Color(0xFFF1F4FF)) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
                     IconButton(onDismiss) { Icon(Icons.Filled.ArrowBack, "Close") }
-                    Text(c.optString("name"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(face.optString("name"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AsyncImage(model = image, contentDescription = c.optString("name"),
-                        modifier = Modifier.fillMaxWidth().height(380.dp), contentScale = ContentScale.Fit)
+                    // image with a 3D flip
+                    Box(Modifier.fillMaxWidth().height(380.dp).graphicsLayer { rotationY = rot; cameraDistance = 14f * density }, contentAlignment = Alignment.Center) {
+                        AsyncImage(
+                            model = faces.getOrNull(shown)?.second, contentDescription = faces.getOrNull(shown)?.first?.optString("name"),
+                            modifier = Modifier.fillMaxSize().then(if (shown == 0) Modifier else Modifier.graphicsLayer { rotationY = 180f }),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
 
-                    Text(listOf(c.typeLine(), c.elementsLine()).filter { it.isNotBlank() }.joinToString(" • "), style = MaterialTheme.typography.bodyMedium)
-                    Text(c.statLine(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                    // flip controls live right under the image, so nothing needs scrolling back up
+                    if (faces.size == 2) {
+                        val target = if (idx == 0) 1 else 0
+                        FilledTonalButton({ if (target != 0) lastBack = target; faceIdx = target }, Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.Refresh, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Flip to ${faces[target].first.optString("name")}")
+                        }
+                    } else if (faces.size > 2) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            faces.forEachIndexed { i, f ->
+                                FilterChip(i == idx, { if (i != 0) lastBack = i; faceIdx = i }, { Text(f.first.optString("name"), maxLines = 1) })
+                            }
+                        }
+                    }
+                    if (editions.size > 1) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            editions.forEachIndexed { i, e ->
+                                val s = e.optJSONObject("set")
+                                FilterChip(i == edIdx, { edIdx = i; faceIdx = 0 }, { Text("${s?.optString("prefix") ?: ""} ${e.optString("collector_number")}".trim()) })
+                            }
+                        }
+                    }
 
-                    val effect = c.str("effect_raw")
+                    Text(listOf(face.typeLine(), face.elementsLine()).filter { it.isNotBlank() }.joinToString(" • "), style = MaterialTheme.typography.bodyMedium)
+                    Text(face.statLine(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+
+                    val effect = face.str("effect_raw")
                     if (effect.isNotBlank()) Text(effect, style = MaterialTheme.typography.bodyMedium)
-                    val flavor = c.str("flavor")
+                    val flavor = face.str("flavor")
                     if (flavor.isNotBlank()) Text(flavor, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodySmall)
 
-                    val rules = c.optJSONArray("rule")?.objs().orEmpty()
+                    val rules = (face.optJSONArray("rule") ?: c.optJSONArray("rule"))?.objs().orEmpty()
                     if (rules.isNotEmpty()) {
                         Text("Ruling / Errata", style = MaterialTheme.typography.titleSmall)
                         rules.forEach { r ->
@@ -274,11 +320,11 @@ private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Uni
                     }
 
                     if (editions.isNotEmpty()) {
-                        Text("Editions (tap to change image)", style = MaterialTheme.typography.titleSmall)
+                        Text("Editions", style = MaterialTheme.typography.titleSmall)
                         editions.forEachIndexed { i, e ->
                             val s = e.optJSONObject("set")
                             val rr = rarity[e.optInt("rarity", -1)] ?: ""
-                            Column(Modifier.fillMaxWidth().clickable { edIdx = i }.padding(vertical = 4.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                                 Text("${s?.optString("prefix") ?: ""} ${e.optString("collector_number")}  $rr".trim(),
                                     fontWeight = if (i == edIdx) FontWeight.Bold else FontWeight.Normal)
                                 Text(listOfNotNull(s?.optString("name"), e.str("illustrator").takeIf { it.isNotBlank() }?.let { "Art: $it" })

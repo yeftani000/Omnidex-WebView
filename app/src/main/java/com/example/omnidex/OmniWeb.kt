@@ -129,6 +129,11 @@ class OmniWeb(
     val loginBlocked = mutableStateOf(false)
     val compatLogin = mutableStateOf(prefs.getBoolean("compat_login", true))
     val ids = mutableStateOf(OmniIds())
+    // floating browser menu: remembered across tab switches and app restarts
+    val pillExpanded = mutableStateOf(prefs.getBoolean("pill_expanded", true))
+    val pillOffset = mutableStateOf(Offset(prefs.getFloat("pill_x", 0f), prefs.getFloat("pill_y", 0f)))
+    fun setPillExpanded(v: Boolean) { pillExpanded.value = v; prefs.edit().putBoolean("pill_expanded", v).apply() }
+    fun savePill() { prefs.edit().putFloat("pill_x", pillOffset.value.x).putFloat("pill_y", pillOffset.value.y).apply() }
     private val scanRunnable = Runnable { scanIds() }
     val importText = mutableStateOf<String?>(null)   // encrypted session file waiting for a passphrase
     private var pendingExport: String? = null
@@ -398,7 +403,7 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as Activity
     val popup = web.popup.value
     val url = web.currentUrl.value
-    var expanded by remember { mutableStateOf(true) }
+    val expanded = web.pillExpanded.value
 
     BackHandler(enabled = popup != null || web.canGoBack.value) { web.goBack() }
 
@@ -450,14 +455,14 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
 
         // floating navigation: vertical glass pill on the right edge, draggable, collapsible
         // (kept off the bottom so it never covers the site's own bottom menu)
-        var drag by remember { mutableStateOf(Offset.Zero) }
         Column(
             Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)
-                .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
+                .offset { IntOffset(web.pillOffset.value.x.roundToInt(), web.pillOffset.value.y.roundToInt()) }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, amount ->
+                    detectDragGestures(onDragEnd = { web.savePill() }) { change, amount ->
                         change.consume()
-                        drag = Offset((drag.x + amount.x).coerceIn(-700f, 0f), (drag.y + amount.y).coerceIn(-900f, 900f))
+                        val d = web.pillOffset.value
+                        web.pillOffset.value = Offset((d.x + amount.x).coerceIn(-700f, 0f), (d.y + amount.y).coerceIn(-900f, 900f))
                     }
                 }
                 .clip(RoundedCornerShape(26.dp)).background(Color(0x990B1220))
@@ -472,7 +477,7 @@ fun OmniScreen(web: OmniWeb, onOpenEvent: (String) -> Unit) {
                     GlassIconButton(Icons.Filled.ExitToApp, "Open in Chrome") { openCustomTab(activity, url) }
                 }
             }
-            GlassIconButton(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.Menu, "Menu") { expanded = !expanded }
+            GlassIconButton(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.Menu, "Menu") { web.setPillExpanded(!expanded) }
         }
     }
 

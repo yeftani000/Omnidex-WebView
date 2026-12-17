@@ -2,6 +2,7 @@ package com.example.omnidex
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -19,8 +20,6 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -127,42 +126,36 @@ object BounceIndication : IndicationNodeFactory {
     }
 }
 
-/** Floating glass bottom navigation. The blur samples whatever scrolls behind it (via [hazeState]). */
+/** Floating glass bottom navigation. The blur samples whatever scrolls behind it (via [hazeState]);
+ *  the highlight pill slides (spring, slight overshoot) to the selected item. */
 @Composable
 fun GlassNavBar(items: List<NavItem>, selected: Int, hazeState: HazeState, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     val shape = RoundedCornerShape(30.dp)
-    Row(
+    BoxWithConstraints(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
             .clip(shape)
-            .hazeChild(
-                state = hazeState,
-                // Haze 1.0 requires a specified backgroundColor, otherwise it throws at draw time
-                style = HazeStyle(
-                    backgroundColor = Color(0xFF141C2E),
-                    tint = HazeTint(Color(0x33FFFFFF)),
-                    blurRadius = 24.dp,
-                    noiseFactor = 0.05f,
-                )
-            )
+            .hazeChild(state = hazeState, shape = shape)
             .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.10f))))
             .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(0.6f), Color.White.copy(0.1f), Color.White.copy(0.3f))), shape)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
+            .padding(6.dp)
     ) {
-        items.forEachIndexed { i, item ->
-            val sel = i == selected
-            val pill by animateFloatAsState(if (sel) 0.24f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "pill")
-            val pop by animateFloatAsState(if (sel) 1.14f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "pop")
-            val tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-            Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(22.dp))
-                    .background(Color.White.copy(alpha = pill))
-                    .clickable { onSelect(i) }          // default indication = BounceIndication
-                    .padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(item.icon, null, Modifier.scaleModifier(pop), tint = tint)
-                Text(item.label, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = tint)
+        val itemW = maxWidth / items.size
+        val x by animateDpAsState(itemW * selected, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow), label = "navSlide")
+        Box(Modifier.matchParentSize()) {
+            Box(Modifier.offset(x = x).width(itemW).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.26f)))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            items.forEachIndexed { i, item ->
+                val sel = i == selected
+                val pop by animateFloatAsState(if (sel) 1.14f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "pop")
+                val tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).clickable { onSelect(i) }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(item.icon, null, Modifier.scaleModifier(pop), tint = tint)
+                    Text(item.label, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = tint)
+                }
             }
         }
     }
