@@ -20,6 +20,7 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -134,7 +135,7 @@ fun GlassNavBar(items: List<NavItem>, selected: Int, hazeState: HazeState, modif
     BoxWithConstraints(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
             .clip(shape)
-            .hazeChild(state = hazeState)
+            .hazeChild(state = hazeState, style = HazeStyle(backgroundColor = Color(0xFF0B1220), tints = emptyList()))
             .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.10f))))
             .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(0.6f), Color.White.copy(0.1f), Color.White.copy(0.3f))), shape)
             .padding(6.dp)
