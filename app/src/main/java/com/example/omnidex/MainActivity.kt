@@ -39,6 +39,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // temporary crash reporter: save the stack trace, show it on the next launch
+        val crashFile = java.io.File(filesDir, "crash.txt")
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { crashFile.writeText(android.util.Log.getStackTraceString(e)) }
+            previous?.uncaughtException(t, e)
+        }
+        if (crashFile.exists()) {
+            val trace = crashFile.readText()
+            crashFile.delete()
+            val view = android.widget.TextView(this).apply {
+                text = trace
+                setTextIsSelectable(true)
+                setPadding(32, 96, 32, 96)
+            }
+            setContentView(android.widget.ScrollView(this).apply { addView(view) })
+            return
+        }
         // edge-to-edge: the gradient runs under the (transparent) system bars
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -79,12 +97,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(i: Intent?) {
         val data = i?.data ?: return
+        if (!::omni.isInitialized) return
         if (data.host == "omni.gatcg.com") omni.loadUrl(data.toString())
     }
 
-    override fun onPause() { super.onPause(); omni.onPause() }
-    override fun onResume() { super.onResume(); omni.onResume() }
-    override fun onDestroy() { omni.destroy(); super.onDestroy() }
+    override fun onPause() { super.onPause(); if (::omni.isInitialized) omni.onPause() }
+    override fun onResume() { super.onResume(); if (::omni.isInitialized) omni.onResume() }
+    override fun onDestroy() { if (::omni.isInitialized) omni.destroy(); super.onDestroy() }
 }
 
 @Composable
