@@ -100,7 +100,7 @@ private val SESSION_URLS = listOf(
 
 private const val DUMP_LS_JS = """(function(){var o={};try{if(location.hostname==='omni.gatcg.com'){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);o[k]=localStorage.getItem(k)}}}catch(e){}return JSON.stringify(o)})()"""
 
-private const val SCAN_JS = """(function(){var r={ev:[],evLinks:[],pl:[],plLinks:[],mine:[]};
+private const val SCAN_JS = """(function(){var r={ev:[],evLinks:[],pl:[],plLinks:[],mine:[],txt:[]};
 function add(a,v){v=String(v);if(/^[0-9]{1,9}$/.test(v)&&a.indexOf(v)<0&&a.length<12)a.push(v)}
 var reE=/\/events?\/([0-9]+)/i,reP=/\/(?:players?|profiles?|users?|members?)\/([0-9]+)/i,m;
 m=location.pathname.match(reE);if(m)add(r.ev,m[1]);
@@ -110,6 +110,7 @@ m=location.search.match(/[?&](?:player|playerId|player_id)=([0-9]+)/i);if(m)add(
 try{var lk=document.querySelectorAll('a[href]');for(var i=0;i<lk.length&&i<400;i++){var h=lk[i].getAttribute('href')||'';m=h.match(reE);if(m)add(r.evLinks,m[1]);m=h.match(reP);if(m)add(r.plLinks,m[1]);}}catch(e){}
 function walk(o,d){if(!o||d>5||typeof o!=='object')return;for(var k in o){var v=o[k];if(/^(player_?id|omnidex_?id|user_?id)$/i.test(k)&&(typeof v==='number'||typeof v==='string'))add(r.mine,v);if(v&&typeof v==='object')walk(v,d+1);}}
 try{[localStorage,sessionStorage].forEach(function(s){for(var i=0;i<s.length;i++){var v=s.getItem(s.key(i));try{walk(JSON.parse(v),0)}catch(e){}}})}catch(e){}
+try{var tx=(document.body&&document.body.innerText)||'';var re=/#([0-9]{3,7})\b/g,mm,c=0;while((mm=re.exec(tx))&&c<40){add(r.txt,mm[1]);c++}}catch(e){}
 return JSON.stringify(r)})()"""
 
 class OmniWeb(
@@ -129,6 +130,8 @@ class OmniWeb(
     val loginBlocked = mutableStateOf(false)
     val compatLogin = mutableStateOf(prefs.getBoolean("compat_login", true))
     val ids = mutableStateOf(OmniIds())
+    /** "p:24193" / "e:69633" -> last time a request for it was seen (filled from the WebView's network traffic) */
+    private val seenReq = java.util.concurrent.ConcurrentHashMap<String, Long>()
     // floating browser menu: remembered across tab switches and app restarts
     val pillExpanded = mutableStateOf(prefs.getBoolean("pill_expanded", true))
     val pillOffset = mutableStateOf(Offset(prefs.getFloat("pill_x", 0f), prefs.getFloat("pill_y", 0f)))
@@ -210,11 +213,18 @@ class OmniWeb(
         webView.evaluateJavascript(SCAN_JS) { raw ->
             val p = parseScan(raw)
             val old = ids.value
+            fun recent(kind: String) = seenReq.entries.filter { it.key.startsWith("$kind:") }
+                .sortedByDescending { it.value }.map { IdCand(it.key.substring(2), "recent request") }
+            val events = (p.events.filter { it.src == "this page" } + recent("e") + p.events.filter { it.src != "this page" }).distinctBy { it.id }
+            val players = (p.players.filter { it.src == "this page" || it.src == "logged-in account" } +
+                p.players.filter { it.src == "shown on page" } + recent("p") +
+                p.players.filter { it.src == "links on page" }).distinctBy { it.id }
             val nv = OmniIds(
-                p.events, p.players,
-                lastEvent = p.events.firstOrNull { it.src == "this page" }?.id ?: old.lastEvent,
-                lastPlayer = p.players.firstOrNull { it.src == "logged-in account" }?.id
-                    ?: p.players.firstOrNull { it.src == "this page" }?.id ?: old.lastPlayer
+                events, players,
+                lastEvent = events.firstOrNull { it.src == "this page" }?.id ?: events.firstOrNull { it.src == "recent request" }?.id ?: old.lastEvent,
+                lastPlayer = players.firstOrNull { it.src == "logged-in account" }?.id
+                    ?: players.firstOrNull { it.src == "shown on page" }?.id
+                    ?: players.firstOrNull { it.src == "this page" }?.id ?: players.firstOrNull { it.src == "recent request" }?.id ?: old.lastPlayer
             )
             ids.value = nv
             done?.invoke(nv)
@@ -231,7 +241,7 @@ class OmniWeb(
             OmniIds(
                 events = (list(o.optJSONArray("ev"), "this page") + list(o.optJSONArray("evLinks"), "links on page")).distinctBy { it.id },
                 players = (list(o.optJSONArray("pl"), "this page") + list(o.optJSONArray("mine"), "logged-in account") +
-                    list(o.optJSONArray("plLinks"), "links on page")).distinctBy { it.id }
+                    list(o.optJSONArray("txt"), "shown on page") + list(o.optJSONArray("plLinks"), "links on page")).distinctBy { it.id }
             )
         } catch (e: Exception) { OmniIds() }
     }
@@ -330,6 +340,16 @@ class OmniWeb(
         }
 
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                if (!isPopup && request.url.host?.endsWith("gatcg.com") == true) {
+                    Regex("""/(players?|events?)/(\d+)(?:/|$)""").find(request.url.path.orEmpty())?.let { m ->
+                        val kind = if (m.groupValues[1].startsWith("p")) "p" else "e"
+                        seenReq["$kind:${m.groupValues[2]}"] = System.currentTimeMillis()
+                    }
+                }
+                return null   // never block: only observe
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 request.isForMainFrame && handleNav(request.url)
 
@@ -498,6 +518,7 @@ fun OmniIdButton(omni: OmniWeb, showPlayers: Boolean, onPlayer: (String) -> Unit
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val none = f.events.isEmpty() && (!showPlayers || f.players.isEmpty())
                     if (none) Text("No IDs found yet. Open a profile or event page in the Omnidex tab (and log in), then try again.")
+                    Text("Page: ${omni.currentUrl.value}", style = MaterialTheme.typography.labelSmall)
                     if (showPlayers && f.players.isNotEmpty()) {
                         Text("Player ID", style = MaterialTheme.typography.titleSmall)
                         f.players.forEach { c ->

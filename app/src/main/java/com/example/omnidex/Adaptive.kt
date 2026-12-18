@@ -29,13 +29,24 @@ fun isTablet(): Boolean = LocalConfiguration.current.smallestScreenWidthDp >= 60
 @Composable
 fun isWide(): Boolean = isTablet() && LocalConfiguration.current.screenWidthDp >= 700
 
-/** Tablet navigation: floating glass rail on the left edge; the highlight slides vertically. */
+/** UI preferences shared across screens. */
+object UiPrefs {
+    /** Tablet navigation rail side: right edge (default, easier to reach with the thumb) or left. */
+    val railRight = androidx.compose.runtime.mutableStateOf(true)
+    fun init(ctx: android.content.Context) { railRight.value = ctx.getSharedPreferences("omnidex", 0).getBoolean("rail_right", true) }
+    fun setRailRight(ctx: android.content.Context, v: Boolean) {
+        railRight.value = v
+        ctx.getSharedPreferences("omnidex", 0).edit().putBoolean("rail_right", v).apply()
+    }
+}
+
+/** Tablet navigation: floating glass rail on the left or right edge; the highlight slides vertically. */
 @Composable
-fun GlassNavRail(items: List<NavItem>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+fun GlassNavRail(items: List<NavItem>, selected: Int, onRight: Boolean, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     val itemH = 68.dp
     val y by animateDpAsState(itemH * selected, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow), label = "railSlide")
     Box(
-        modifier.statusBarsPadding().navigationBarsPadding().padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
+        modifier.statusBarsPadding().navigationBarsPadding().padding(start = if (onRight) 0.dp else 12.dp, end = if (onRight) 12.dp else 0.dp, top = 12.dp, bottom = 12.dp)
             .width(88.dp).glass(RoundedCornerShape(30.dp), 0.16f).padding(6.dp)
     ) {
         Box(Modifier.offset(y = y).fillMaxWidth().height(itemH).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.26f)))

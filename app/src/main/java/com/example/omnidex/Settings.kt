@@ -31,6 +31,13 @@ fun SettingsScreen(web: OmniWeb) {
             Text("Optional: type an Indonesian or English UI; card names and rules text stay in English.", style = MaterialTheme.typography.bodySmall)
         }
 
+        if (isTablet()) Section("Navigation rail (tablet)") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(!UiPrefs.railRight.value, { UiPrefs.setRailRight(activity, false) }, { Text("Left") })
+                FilterChip(UiPrefs.railRight.value, { UiPrefs.setRailRight(activity, true) }, { Text("Right") })
+            }
+        }
+
         Section("Sign-in") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

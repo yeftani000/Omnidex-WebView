@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
         }
         ThumbCache.init(applicationContext)
         Lang.init(applicationContext)
+        UiPrefs.init(applicationContext)
         omni = OmniWeb(
             this,
             pickFile = { intent -> filePicker.launch(intent); true },
@@ -160,7 +161,8 @@ fun App(omni: OmniWeb) {
         GlassBackground(Modifier.fillMaxSize().haze(state = hazeState)) {
             CompositionLocalProvider(LocalBottomInset provides bottomInset) {
                 Row(Modifier.fillMaxSize()) {
-                    if (tablet && showNav) GlassNavRail(navLabeled, tab, Modifier.align(Alignment.CenterVertically)) { tab = it }
+                    val railRight = UiPrefs.railRight.value
+                    if (tablet && showNav && !railRight) GlassNavRail(navLabeled, tab, false, Modifier.align(Alignment.CenterVertically)) { tab = it }
                     Box(Modifier.weight(1f).fillMaxHeight().imePadding()) {
                         when (tab) {
                             TAB_OMNI -> OmniScreen(omni) { id -> pendingEvent = id; tab = TAB_TOOLS }
@@ -176,6 +178,7 @@ fun App(omni: OmniWeb) {
                             }
                         }
                     }
+                    if (tablet && showNav && railRight) GlassNavRail(navLabeled, tab, true, Modifier.align(Alignment.CenterVertically)) { tab = it }
                 }
             }
         }
