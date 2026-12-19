@@ -1,5 +1,11 @@
 package com.example.omnidex
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -77,7 +83,7 @@ data class Champ(
         if (level == 0) listOfNotNull(spiritLife).ifEmpty { levelOptions[0].orEmpty() } else levelOptions[level].orEmpty()
 }
 
-data class LogEntry(val player: Int, val text: String, val before: Champ)
+data class LogEntry(val player: Int, val text: String, val before: Champ, val kind: String = "", val time: Long = 0L, val delta: Int = 0)
 
 private val PLAYER_COLORS = listOf(0xFF6FB6FF, 0xFFE8B84A, 0xFFFF6B8A, 0xFF5FD1C8)
 /** Special counters defined in the Comprehensive Rules (Game Mechanics - Counters). Damage is tracked separately. */
@@ -167,6 +173,25 @@ class LifeState(ctx: android.content.Context) {
         save()
     }
 
+    /** One damage step (+1 / -1). Steps within 1.5 s on the same player merge into a single history entry, so a long press is one undo. */
+    fun bumpDamage(i: Int, n: Int): Boolean {
+        val before = players[i]
+        val after = before.copy(damage = (before.damage + n).coerceAtLeast(0))
+        if (after == before) return false
+        val now = System.currentTimeMillis()
+        val top = log.firstOrNull()
+        if (top != null && top.player == i && top.kind == "dmg" && now - top.time < 1500) {
+            val total = top.delta + n
+            log[0] = top.copy(text = "${before.name}: ${if (total > 0) "+" else "−"}${kotlin.math.abs(total)} damage", time = now, delta = total)
+        } else {
+            log.add(0, LogEntry(i, "${before.name}: ${if (n > 0) "+" else "−"}${kotlin.math.abs(n)} damage", before, "dmg", now, n))
+            if (log.size > 200) log.removeAt(log.size - 1)
+        }
+        players[i] = after
+        save()
+        return true
+    }
+
     fun undo() {
         val e = log.firstOrNull() ?: return
         players[e.player] = e.before
@@ -250,14 +275,6 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
 
     LaunchedEffect(pending) { if (pending != 0) { delay(1500); pending = 0 } }
 
-    fun hit(n: Int) { // n > 0 add damage, n < 0 remove damage
-        if (n < 0 && c.damage == 0) return
-        state.update(i, if (n > 0) "${c.name}: +$n damage" else "${c.name}: −${-n} damage") {
-            it.copy(damage = (it.damage + n).coerceAtLeast(0))
-        }
-        pending += n
-    }
-
     fun setLevel(target: Int, life: Int) {
         state.update(i, "${c.name}: Lv ${c.level} → $target (Life $life)") { it.copy(level = target, life = life.coerceAtLeast(1)) }
     }
@@ -274,7 +291,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
         // background = art of the selected card (Spirit at Lv 0, champion card otherwise), cached locally as WebP
         CachedBackdrop(c.activeImage, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x590B1220), Color(0x330B1220), Color(0x8C0B1220)))))
-        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.align(Alignment.Center).widthIn(max = 860.dp).fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .background(Color(0x80101830)).padding(horizontal = 10.dp, vertical = 4.dp)) {
                 Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
@@ -286,36 +303,34 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                 PickerButton("Champion", c.lineage, Modifier.weight(1f)) { dialog = "champion" }
             }
 
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x73101830)).padding(horizontal = 28.dp, vertical = 8.dp)) {
-                    Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
-                    AnimatedContent(
-                        targetState = c.damage,
-                        transitionSpec = {
-                            if (targetState > initialState) (slideInVertically { -it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { it / 2 } + fadeOut())
-                            else (slideInVertically { it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
-                        }, label = "damage"
-                    ) { d -> Text(d.toString(), fontSize = if (big) 96.sp else 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
-                    Text(
-                        if (c.dead) "DEFEATED • damage ≥ Life ${c.maxLife}"
-                        else "Life left ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
-                        Modifier.clickable { dialog = "life" },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                    )
-                }
-                if (pending != 0) Text(if (pending > 0) "+$pending" else "$pending", Modifier.align(Alignment.CenterEnd),
-                    fontSize = 26.sp, color = if (pending > 0) Color(0xFFFF6B8A) else Color(0xFF5FD1C8))
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(-5, -1, 1, 5).forEach { n ->
-                    FilledTonalButton({ hit(n) }, Modifier.weight(1f).height(if (big) 56.dp else 40.dp), contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0x8C101830), contentColor = Color.White)) {
-                        Text(if (n > 0) "+$n" else "−${-n}", fontSize = 20.sp)
+            // big minus / plus on both sides of the counter; hold either one to keep adding or removing
+            Row(Modifier.fillMaxWidth().weight(1f).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                RepeatButton("−", Modifier.weight(0.3f).fillMaxHeight(), dim = c.damage == 0) { if (state.bumpDamage(i, -1)) pending -= 1 }
+                Box(Modifier.weight(0.4f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x73101830))
+                            .clickable { dialog = "damage" }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
+                        AnimatedContent(
+                            targetState = c.damage,
+                            transitionSpec = {
+                                if (targetState > initialState) (slideInVertically { -it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { it / 2 } + fadeOut())
+                                else (slideInVertically { it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+                            }, label = "damage"
+                        ) { d -> Text(d.toString(), fontSize = if (big) 96.sp else 60.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+                        Text(
+                            if (c.dead) "DEFEATED • damage ≥ Life ${c.maxLife}"
+                            else "Life left ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
+                            Modifier.clickable { dialog = "life" },
+                            style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2,
+                            color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
                     }
+                    if (pending != 0) Text(if (pending > 0) "+$pending" else "$pending", Modifier.align(Alignment.TopEnd),
+                        fontSize = 26.sp, color = if (pending > 0) Color(0xFFFF6B8A) else Color(0xFF5FD1C8))
                 }
+                RepeatButton("+", Modifier.weight(0.3f).fillMaxHeight()) { state.bumpDamage(i, 1); pending += 1 }
             }
 
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -345,6 +360,9 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
     when (dialog) {
         "name" -> TextDialog("Player name", c.name, false, { dialog = null }) { v ->
             state.update(i, "Name → $v") { it.copy(name = v.ifBlank { it.name }) }; dialog = null
+        }
+        "damage" -> TextDialog("Set damage", c.damage.toString(), true, { dialog = null }) { v ->
+            v.toIntOrNull()?.let { n -> state.update(i, "${c.name}: damage → $n") { it.copy(damage = n.coerceAtLeast(0)) } }; dialog = null
         }
         "life" -> TextDialog("Life (top champion card)", c.life.toString(), true, { dialog = null }) { v ->
             v.toIntOrNull()?.let { n -> state.update(i, "${c.name}: Life → $n") { it.copy(life = n.coerceAtLeast(1)) } }; dialog = null
@@ -427,6 +445,32 @@ private fun CounterChip(ct: Counter, onMinus: () -> Unit, onPlus: () -> Unit, on
             TextButton(onPlus, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp)) { Text("+") }
         }
     }
+}
+
+/** Big press-and-hold button: one step immediately, then repeats (and speeds up) while held. */
+@Composable
+private fun RepeatButton(label: String, modifier: Modifier, dim: Boolean = false, onStep: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val step by rememberUpdatedState(onStep)
+    var pressed by remember { mutableStateOf(false) }
+    val sc by animateFloatAsState(if (pressed) 0.94f else 1f, spring(dampingRatio = 0.55f), label = "repeatPress")
+    Box(
+        modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(24.dp))
+            .background(if (pressed) Color(0xB3203060) else Color(0x8C101830))
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    pressed = true
+                    val job = scope.launch {
+                        step()
+                        delay(380)
+                        var d = 170L
+                        while (true) { step(); delay(d); d = (d * 0.88).toLong().coerceAtLeast(50L) }
+                    }
+                    try { tryAwaitRelease() } finally { job.cancel(); pressed = false }
+                })
+            },
+        contentAlignment = Alignment.Center
+    ) { Text(label, fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = if (dim) 0.35f else 1f)) }
 }
 
 @Composable
