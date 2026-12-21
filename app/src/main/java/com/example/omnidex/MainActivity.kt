@@ -167,9 +167,7 @@ fun App(omni: OmniWeb) {
                         when (tab) {
                             TAB_OMNI -> OmniScreen(omni) { id -> pendingEvent = id; tab = TAB_TOOLS }
                             TAB_CARDS -> CardsScreen()
-                            TAB_TOOLS -> Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
-                                Box(Modifier.widthIn(max = 720.dp).fillMaxHeight()) { ToolsScreen(omni, pendingEvent) { pendingEvent = null } }
-                            }
+                            TAB_TOOLS -> ToolsScreen(omni, pendingEvent) { pendingEvent = null }
                             TAB_LIFE -> LifeScreen(onExit = { tab = TAB_OMNI }, locked = lifeLock,
                                 onToggleLock = { lifeLock = !lifeLock; ctxPrefs.edit().putBoolean("life_lock", lifeLock).apply() })
                             TAB_RULES -> RulesScreen()
@@ -196,15 +194,19 @@ fun App(omni: OmniWeb) {
 fun ToolsScreen(omni: OmniWeb, pendingEvent: String?, onEventConsumed: () -> Unit) {
     var sub by remember { mutableIntStateOf(if (pendingEvent != null) 1 else 0) }
     LaunchedEffect(pendingEvent) { if (pendingEvent != null) sub = 1 }
-    Column(Modifier.statusBarsPadding()) {
-        TabRow(selectedTabIndex = sub, containerColor = Color.Transparent) {
-            listOf("Profile", "Event", "Validator").forEachIndexed { i, t -> Tab(sub == i, { sub = i }, text = { Text(t) }) }
-        }
-        Box(Modifier.padding(12.dp)) {
-            when (sub) {
-                0 -> ProfileScreen(omni)
-                1 -> EventScreen(omni, pendingEvent, onEventConsumed)
-                else -> ValidatorScreen()
+    // the deck builder uses two panes on wide screens, so it gets more width than the other tools
+    Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = if (sub == 3) 1200.dp else 720.dp).fillMaxHeight().statusBarsPadding()) {
+            TabRow(selectedTabIndex = sub, containerColor = Color.Transparent) {
+                listOf("Profile", "Event", "Validator", "Decks").forEachIndexed { i, t -> Tab(sub == i, { sub = i }, text = { Text(t, maxLines = 1) }) }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
+                when (sub) {
+                    0 -> ProfileScreen(omni)
+                    1 -> EventScreen(omni, pendingEvent, onEventConsumed)
+                    2 -> ValidatorScreen()
+                    else -> DeckBuilderScreen()
+                }
             }
         }
     }

@@ -656,6 +656,7 @@ private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int, Stri
     var list by remember { mutableStateOf(spiritCache ?: emptyList()) }
     var loading by remember { mutableStateOf(spiritCache == null) }
     var err by remember { mutableStateOf<String?>(null) }
+    var q by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         if (spiritCache == null) {
             try {
@@ -676,10 +677,12 @@ private fun SpiritPickDialog(onDismiss: () -> Unit, onPicked: (String, Int, Stri
         onDismissRequest = onDismiss, title = { Text("Choose Spirit (Lv 0)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Search Spirit") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(list) { (n, life, img) ->
+                    items(list.filter { q.isBlank() || it.first.contains(q.trim(), true) }) { (n, life, img) ->
                         Row(Modifier.fillMaxWidth().clickable { onPicked(n, life, img) }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CachedThumb(img, Modifier.width(40.dp).height(56.dp))
