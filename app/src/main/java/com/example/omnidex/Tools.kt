@@ -305,28 +305,3 @@ fun DeckCard(name: String, dl: JSONObject) {
         }
     }
 }
-
-@Composable
-fun ValidatorScreen() {
-    val scope = rememberCoroutineScope()
-    var raw by remember { mutableStateOf("# main\n4 Example Card\n\n# material\n1 Example Champion") }
-    var format by remember { mutableStateOf("STANDARD") }
-    var result by remember { mutableStateOf("") }
-    Column(Modifier.padding(bottom = LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("STANDARD", "DRAFT", "PANTHEON").forEach { FilterChip(format == it, { format = it }, { Text(it) }) }
-        }
-        OutlinedTextField(raw, { raw = it }, Modifier.fillMaxWidth().weight(1f), label = { Text("Decklist (# main, # material, ...)") })
-        Button({
-            scope.launch {
-                result = try {
-                    val r = Api.validate(raw, format)
-                    if (r.getBoolean("valid")) "✅ Valid" else "❌ Invalid:\n" + r.getJSONArray("errors").objs().joinToString("\n") {
-                        "${it.getString("code")} [${it.optString("deck")}] ${it.optString("card")} ${it.optString("message")}".trim()
-                    }
-                } catch (e: Exception) { e.message ?: "Error" }
-            }
-        }) { Text("Validate") }
-        Text(result)
-    }
-}

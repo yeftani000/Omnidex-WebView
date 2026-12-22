@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,6 +72,16 @@ private fun cardTypes(c: JSONObject): List<String> = c.optJSONArray("types")?.le
 
 /** Looks up a card image by name (for imported decks); remembers results for the session. */
 object CardLookup {
+    private val cards = ConcurrentHashMap<String, JSONObject>()
+    /** Full card JSON by (exact) name, for opening the detail view from a deck row. */
+    suspend fun card(name: String): JSONObject? {
+        cards[name.lowercase()]?.let { return it }
+        return try {
+            val data = Api.cardsPage(listOf("name" to name, "page_size" to "5")).optJSONArray("data")?.objs().orEmpty()
+            (data.firstOrNull { it.optString("name").equals(name, true) } ?: data.firstOrNull())?.also { cards[name.lowercase()] = it }
+        } catch (e: Exception) { null }
+    }
+
     private val cache = ConcurrentHashMap<String, String>()   // "" = looked up, none found
     suspend fun image(name: String): String? {
         cache[name]?.let { return it.ifEmpty { null } }
@@ -161,6 +172,12 @@ fun DeckBuilderScreen() {
     var validation by remember { mutableStateOf<String?>(null) }
     var validating by remember { mutableStateOf(false) }
     val text = deck.toText()
+    var detail by remember { mutableStateOf<JSONObject?>(null) }          // card detail dialog
+    var options by remember { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(Unit) { options = cardOptionsCached() }
+    val openByName: (String) -> Unit = { n ->
+        scope.launch { CardLookup.card(n)?.let { detail = it } ?: toast(ctx, "Card not found.") }
+    }
 
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) {
@@ -234,18 +251,20 @@ fun DeckBuilderScreen() {
         val total = deck.entries.sumOf { it.count }
         if (wide) {
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DeckPane(store, deck, Modifier.weight(0.55f).fillMaxHeight())
-                AddCardsPane(store, deck, Modifier.weight(0.45f).fillMaxHeight())
+                DeckPane(store, deck, Modifier.weight(0.55f).fillMaxHeight(), onOpen = openByName)
+                AddCardsPane(store, deck, Modifier.weight(0.45f).fillMaxHeight(), onOpenCard = { detail = it })
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(!addMode, { addMode = false }, { Text("Deck ($total)") })
                 FilterChip(addMode, { addMode = true }, { Text("Add cards") })
             }
-            if (addMode) AddCardsPane(store, deck, Modifier.weight(1f).fillMaxWidth())
-            else DeckPane(store, deck, Modifier.weight(1f).fillMaxWidth(), onAddCards = { addMode = true })
+            if (addMode) AddCardsPane(store, deck, Modifier.weight(1f).fillMaxWidth(), onOpenCard = { detail = it })
+            else DeckPane(store, deck, Modifier.weight(1f).fillMaxWidth(), onAddCards = { addMode = true }, onOpen = openByName)
         }
     }
+
+    detail?.let { CardDetail(it, options) { detail = null } }
 
     // ---- dialogs
     when (dialog) {
@@ -291,7 +310,7 @@ private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, on
 }
 
 @Composable
-private fun DeckPane(store: DeckStore, deck: Deck, modifier: Modifier, onAddCards: (() -> Unit)? = null) {
+private fun DeckPane(store: DeckStore, deck: Deck, modifier: Modifier, onAddCards: (() -> Unit)? = null, onOpen: (String) -> Unit) {
     LazyColumn(modifier, contentPadding = PaddingValues(bottom = LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (deck.entries.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -304,19 +323,19 @@ private fun DeckPane(store: DeckStore, deck: Deck, modifier: Modifier, onAddCard
             if (list.isNotEmpty()) {
                 item { Text("${sectionTitle(sec)} (${list.sumOf { it.count }})", style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)) }
-                items(list) { e -> EntryRow(e, store) }
+                items(list) { e -> EntryRow(e, store, onOpen) }
             }
         }
     }
 }
 
 @Composable
-private fun EntryRow(e: DeckEntry, store: DeckStore) {
+private fun EntryRow(e: DeckEntry, store: DeckStore, onOpen: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val img by produceState(e.image, e.name) { value = e.image ?: CardLookup.image(e.name) }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CachedThumb(img, Modifier.width(36.dp).height(50.dp))
-        Text(e.name, Modifier.weight(1f), maxLines = 2)
+        CachedThumb(img, Modifier.width(36.dp).height(50.dp).clickable { onOpen(e.name) })
+        Text(e.name, Modifier.weight(1f).clickable { onOpen(e.name) }, maxLines = 2)
         TextButton({ store.setCount(e, e.count - 1) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(36.dp)) { Text("−") }
         Text("${e.count}", fontWeight = FontWeight.Bold)
         TextButton({ store.setCount(e, e.count + 1) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(36.dp)) { Text("+") }
@@ -334,7 +353,7 @@ private fun EntryRow(e: DeckEntry, store: DeckStore) {
 }
 
 @Composable
-private fun AddCardsPane(store: DeckStore, deck: Deck, modifier: Modifier) {
+private fun AddCardsPane(store: DeckStore, deck: Deck, modifier: Modifier, onOpenCard: (JSONObject) -> Unit) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     val results = remember { mutableStateListOf<JSONObject>() }
@@ -369,7 +388,7 @@ private fun AddCardsPane(store: DeckStore, deck: Deck, modifier: Modifier) {
                 val img = cardImage(c)
                 val inDeck = deck.entries.filter { it.name.equals(name, true) }.sumOf { it.count }
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clickable { onOpenCard(c) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CachedThumb(img, Modifier.width(40.dp).height(56.dp))
                         Column(Modifier.weight(1f)) {
                             Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1)

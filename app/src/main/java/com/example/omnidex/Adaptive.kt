@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -63,5 +64,16 @@ fun GlassNavRail(items: List<NavItem>, selected: Int, onRight: Boolean, modifier
                 }
             }
         }
+    }
+}
+
+/** Rotates a panel by 90 degrees AND swaps its layout size (unlike Modifier.rotate, which keeps the unrotated size). */
+fun Modifier.rotateQuarter(clockwise: Boolean): Modifier = this.layout { measurable, c ->
+    val p = measurable.measure(
+        androidx.compose.ui.unit.Constraints(minWidth = c.minHeight, maxWidth = c.maxHeight, minHeight = c.minWidth, maxHeight = c.maxWidth)
+    )
+    layout(p.height, p.width) {
+        if (clockwise) p.placeWithLayer(p.height, 0) { rotationZ = 90f; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }
+        else p.placeWithLayer(0, p.width) { rotationZ = -90f; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }
     }
 }

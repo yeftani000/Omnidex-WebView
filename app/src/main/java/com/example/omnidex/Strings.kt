@@ -83,6 +83,11 @@ fun Text(
 private val TABLE: List<Pair<String, String>> = listOf(
     "Flip to {0}" to "Balik ke {0}",
     "Select a card" to "Pilih kartu",
+    "Side by side" to "Berdampingan",
+    "Facing" to "Berhadapan",
+    "Stacked" to "Bertumpuk",
+    "Card not found." to "Kartu tidak ditemukan.",
+    "Deck builder" to "Deck builder",
     "Search Spirit" to "Cari Spirit",
     "Decks" to "Deck",
     "Copy" to "Salin",

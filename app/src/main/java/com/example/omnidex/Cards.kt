@@ -40,6 +40,9 @@ private const val API_BASE = "https://api.gatcg.com"
 private var setsCache: List<JSONObject>? = null
 private var optionsCache: JSONObject? = null
 
+/** Card option lists (types, rarities...) shared with the deck builder. */
+suspend fun cardOptionsCached(): JSONObject? = optionsCache ?: runCatching { Api.cardOptions() }.getOrNull()?.also { optionsCache = it }
+
 // ---- helpers over the card JSON
 private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
 private fun JSONObject.num(key: String): Int? = when (val v = opt(key)) {
@@ -237,8 +240,9 @@ private fun CardRow(c: JSONObject, onClick: () -> Unit) {
     }
 }
 
+/** Full-screen card detail (also used by the deck builder). */
 @Composable
-private fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Unit) {
+fun CardDetail(c: JSONObject, options: JSONObject?, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220), contentColor = Color(0xFFF1F4FF)) {
             CardDetailBody(c, options, onDismiss, topInset = true)

@@ -208,6 +208,12 @@ fun LifeScreen(onExit: () -> Unit, locked: Boolean = true, onToggleLock: () -> U
     var showTools by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val landscape = cfg.screenWidthDp > cfg.screenHeightDp
+    val prefs = ctx.getSharedPreferences("omnidex", 0)
+    // tablet landscape, 2 players: 0 = side by side, 1 = side by side facing each player, 2 = stacked (opponent upside down)
+    var layoutMode by remember { mutableIntStateOf(prefs.getInt("life_layout", 0)) }
+    val sideBySide = tablet && landscape && layoutMode != 2
 
     androidx.activity.compose.BackHandler { onExit() }
 
@@ -217,6 +223,12 @@ fun LifeScreen(onExit: () -> Unit, locked: Boolean = true, onToggleLock: () -> U
             IconButton(onExit) { Icon(Icons.Filled.Close, "Exit fullscreen") }
             // tap to cycle 2 -> 3 -> 4 -> 2 players
             FilterChip(true, { state.resetPlayers(if (state.players.size >= 4) 2 else state.players.size + 1) }, { Text("${state.players.size} P") })
+            if (tablet && landscape && state.players.size == 2) {
+                FilterChip(false, {
+                    layoutMode = (layoutMode + 1) % 3
+                    prefs.edit().putInt("life_layout", layoutMode).apply()
+                }, { Text(when (layoutMode) { 0 -> "Side by side"; 1 -> "Facing"; else -> "Stacked" }) })
+            }
             Spacer(Modifier.weight(1f))
             IconButton(onToggleLock) { Icon(Icons.Filled.Lock, "Rotation lock", tint = if (locked) MaterialTheme.colorScheme.primary else LocalContentColor.current.copy(alpha = 0.45f)) }
             IconButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Icon(UndoIcon, "Undo") }
@@ -225,7 +237,13 @@ fun LifeScreen(onExit: () -> Unit, locked: Boolean = true, onToggleLock: () -> U
             IconButton({ confirmNew = true }) { Icon(Icons.Filled.Delete, "New game") }
         }
 
-        if (state.players.size == 2) {
+        if (state.players.size == 2 && sideBySide) {
+            // tablet landscape: Player 1 left, Player 2 right. In "Facing" mode each panel is turned toward its player.
+            Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlayerPanel(state, 0, Modifier.weight(1f).fillMaxHeight().let { if (layoutMode == 1) it.rotateQuarter(true) else it })
+                PlayerPanel(state, 1, Modifier.weight(1f).fillMaxHeight().let { if (layoutMode == 1) it.rotateQuarter(false) else it })
+            }
+        } else if (state.players.size == 2) {
             // Player 1 at the bottom (facing you), Player 2 at the top (rotated for the opponent)
             Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlayerPanel(state, 1, Modifier.weight(1f).fillMaxWidth().rotate(180f))

@@ -196,16 +196,15 @@ fun ToolsScreen(omni: OmniWeb, pendingEvent: String?, onEventConsumed: () -> Uni
     LaunchedEffect(pendingEvent) { if (pendingEvent != null) sub = 1 }
     // the deck builder uses two panes on wide screens, so it gets more width than the other tools
     Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = if (sub == 3) 1200.dp else 720.dp).fillMaxHeight().statusBarsPadding()) {
+        Column(Modifier.widthIn(max = if (sub == 2) 1200.dp else 720.dp).fillMaxHeight().statusBarsPadding()) {
             TabRow(selectedTabIndex = sub, containerColor = Color.Transparent) {
-                listOf("Profile", "Event", "Validator", "Decks").forEachIndexed { i, t -> Tab(sub == i, { sub = i }, text = { Text(t, maxLines = 1) }) }
+                listOf("Profile", "Event", "Deck builder").forEachIndexed { i, t -> Tab(sub == i, { sub = i }, text = { Text(t, maxLines = 1) }) }
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
                 when (sub) {
                     0 -> ProfileScreen(omni)
                     1 -> EventScreen(omni, pendingEvent, onEventConsumed)
-                    2 -> ValidatorScreen()
-                    else -> DeckBuilderScreen()
+                    else -> DeckBuilderScreen()   // includes validation
                 }
             }
         }
