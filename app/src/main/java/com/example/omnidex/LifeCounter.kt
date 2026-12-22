@@ -324,7 +324,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
             // big minus / plus on both sides of the counter; hold either one to keep adding or removing
             Row(Modifier.fillMaxWidth().weight(1f).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                RepeatButton("−", Modifier.weight(0.3f).fillMaxHeight(), dim = c.damage == 0) { if (state.bumpDamage(i, -1)) pending -= 1 }
+                RepeatButton("−", Modifier.weight(0.3f).fillMaxHeight(), leftSide = true, dim = c.damage == 0) { if (state.bumpDamage(i, -1)) pending -= 1 }
                 Box(Modifier.weight(0.4f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x73101830))
@@ -348,7 +348,7 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                     if (pending != 0) Text(if (pending > 0) "+$pending" else "$pending", Modifier.align(Alignment.TopEnd),
                         fontSize = 26.sp, color = if (pending > 0) Color(0xFFFF6B8A) else Color(0xFF5FD1C8))
                 }
-                RepeatButton("+", Modifier.weight(0.3f).fillMaxHeight()) { state.bumpDamage(i, 1); pending += 1 }
+                RepeatButton("+", Modifier.weight(0.3f).fillMaxHeight(), leftSide = false) { state.bumpDamage(i, 1); pending += 1 }
             }
 
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -467,14 +467,17 @@ private fun CounterChip(ct: Counter, onMinus: () -> Unit, onPlus: () -> Unit, on
 
 /** Big press-and-hold button: one step immediately, then repeats (and speeds up) while held. */
 @Composable
-private fun RepeatButton(label: String, modifier: Modifier, dim: Boolean = false, onStep: () -> Unit) {
+private fun RepeatButton(label: String, modifier: Modifier, leftSide: Boolean, dim: Boolean = false, onStep: () -> Unit) {
     val scope = rememberCoroutineScope()
     val step by rememberUpdatedState(onStep)
     var pressed by remember { mutableStateOf(false) }
     val sc by animateFloatAsState(if (pressed) 0.94f else 1f, spring(dampingRatio = 0.55f), label = "repeatPress")
     Box(
         modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(24.dp))
-            .background(if (pressed) Color(0xB3203060) else Color(0x8C101830))
+            // soft left-to-right fade instead of a solid box: strongest at the outer edge, transparent toward the counter
+            .background(Brush.horizontalGradient(
+                (if (pressed) Color(0xCC2A4080) else Color(0x99101830)).let { c -> if (leftSide) listOf(c, Color.Transparent) else listOf(Color.Transparent, c) }
+            ))
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     pressed = true
