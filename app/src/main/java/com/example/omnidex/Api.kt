@@ -1,5 +1,8 @@
 package com.example.omnidex
 
+import android.util.LruCache
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -44,11 +47,38 @@ object Api {
         JSONObject(call(Request.Builder().url("https://api.gatcg.com/option/search").build()))
 
     /** GET /cards/search with repeatable params. Returns the full envelope (data, has_more, total_cards, ...). */
-    suspend fun cardsPage(params: List<Pair<String, String>>): JSONObject {
+    suspend fun cardsPage(params: List<Pair<String, String>>, maxAgeMs: Long = 6 * 3600_000L): JSONObject {
         val b = okhttp3.HttpUrl.Builder().scheme("https").host("api.gatcg.com").addPathSegments("cards/search")
         params.forEach { (k, v) -> b.addQueryParameter(k, v) }
-        return JSONObject(call(Request.Builder().url(b.build()).build()))
+        val url = b.build()
+        val key = MessageDigest.getInstance("SHA-1").digest(url.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+        val now = System.currentTimeMillis()
+        // 1) memory, 2) disk (fresh), 3) network, 4) stale disk copy when offline
+        mem.get(key)?.let { if (now - it.first < maxAgeMs) return JSONObject(it.second) }
+        val f = cacheDir?.let { File(it, "$key.json") }
+        if (f != null && f.exists() && now - f.lastModified() < maxAgeMs) {
+            val t = withContext(Dispatchers.IO) { f.readText() }
+            mem.put(key, now to t)
+            return JSONObject(t)
+        }
+        val body = try { call(Request.Builder().url(url).build()) } catch (e: Exception) {
+            if (f != null && f.exists()) return JSONObject(withContext(Dispatchers.IO) { f.readText() })
+            throw e
+        }
+        mem.put(key, now to body)
+        if (f != null) withContext(Dispatchers.IO) {
+            runCatching {
+                f.writeText(body)
+                val all = f.parentFile?.listFiles()
+                if (all != null && all.size > 300) all.sortedBy { it.lastModified() }.take(100).forEach { it.delete() }
+            }
+        }
+        return JSONObject(body)
     }
+
+    /** Set from MainActivity: where API responses are cached on disk. */
+    var cacheDir: File? = null
+    private val mem = LruCache<String, Pair<Long, String>>(80)
 
     /** GET /cards/{slug} (full card incl. level + life). */
     suspend fun cardBySlug(slug: String): JSONObject =

@@ -78,6 +78,25 @@ private fun JSONObject.statLine(): String {
     return parts.joinToString(" • ")
 }
 
+/** Effect text trimmed around the first match, with the match highlighted. */
+private fun effectSnippet(effect: String, q: String?): androidx.compose.ui.text.AnnotatedString {
+    val flat = effect.replace("\n", " ")
+    val needle = q?.trim().orEmpty()
+    val i = if (needle.isEmpty()) -1 else flat.indexOf(needle, ignoreCase = true)
+    if (i < 0) return androidx.compose.ui.text.AnnotatedString(flat)
+    val start = (i - 40).coerceAtLeast(0)
+    val end = (i + needle.length + 90).coerceAtMost(flat.length)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        if (start > 0) append("…")
+        append(flat.substring(start, i))
+        pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = Color(0xFFFFD27A)))
+        append(flat.substring(i, i + needle.length))
+        pop()
+        append(flat.substring(i + needle.length, end))
+        if (end < flat.length) append("…")
+    }
+}
+
 /** Card search powered by api.gatcg.com (/cards/search, /featured-sets, /option/search). */
 @Composable
 fun CardsScreen() {
@@ -98,6 +117,8 @@ fun CardsScreen() {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<JSONObject?>(null) }
+    var searchMode by remember { mutableIntStateOf(0) }          // 0 = card name, 1 = effect text
+    var lastQuery by remember { mutableStateOf("") }
     var gen by remember { mutableIntStateOf(0) }          // invalidates in-flight requests when filters change
     val listState = rememberLazyListState()
 
@@ -111,7 +132,7 @@ fun CardsScreen() {
         loading = true; error = null
         try {
             val params = mutableListOf("page" to p.toString(), "page_size" to "30", "sort" to "name")
-            if (query.isNotBlank()) params += "name" to query.trim()
+            if (query.isNotBlank()) params += (if (searchMode == 1) "effect" else "name") to query.trim()
             setSel?.let { id ->
                 sets.firstOrNull { it.optString("uuid") == id }?.optJSONArray("sets")?.objs()
                     ?.forEach { s -> params += "prefix" to s.optString("prefix") }
@@ -125,6 +146,8 @@ fun CardsScreen() {
             results.addAll(root.optJSONArray("data")?.objs().orEmpty())
             page = p
             hasMore = root.optBoolean("has_more", false)
+            // warm the cache with the next page so endless scroll feels instant
+            if (hasMore) scope.launch { runCatching { Api.cardsPage(params.map { if (it.first == "page") "page" to (p + 1).toString() else it }) } }
             total = root.optInt("total_cards", results.size)
         } catch (e: Exception) {
             if (myGen == gen) error = "Failed to load cards: ${e.message}"
@@ -133,10 +156,12 @@ fun CardsScreen() {
     }
 
     // debounce: re-search whenever the query or a filter changes
-    LaunchedEffect(query, setSel, typeSel, elementSel, classSel) {
+    LaunchedEffect(query, searchMode, setSel, typeSel, elementSel, classSel) {
+        val typing = query != lastQuery            // only wait while the text is changing; filters apply at once
+        lastQuery = query
         gen++
         results.clear(); hasMore = false; total = 0; error = null; loading = true   // skeletons show immediately
-        delay(350)
+        if (typing) delay(250)
         fetch(1)
     }
 
@@ -156,11 +181,13 @@ fun CardsScreen() {
     Column(Modifier.weight(if (wide) 0.42f else 1f).fillMaxHeight().statusBarsPadding().padding(horizontal = 12.dp)) {
         OutlinedTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-            label = { Text("Search cards (name)") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+            label = { Text(if (searchMode == 1) "Search effect text" else "Search cards (name)") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Filled.Close, "Delete") } }
         )
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(searchMode == 0, { searchMode = 0 }, { Text("Name") })
+            FilterChip(searchMode == 1, { searchMode = 1 }, { Text("Effect text") })
             FilterMenu("Set", setSel,
                 sets.map { it.optString("name") to it.optString("uuid") }) { setSel = it }
             FilterMenu("Type", typeSel, opts("type")) { typeSel = it }
@@ -179,7 +206,7 @@ fun CardsScreen() {
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
 
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = LocalBottomInset.current), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items(results) { c -> CardRow(c) { detail = c } }
+            items(results) { c -> CardRow(c, highlight = if (searchMode == 1) query.trim() else null) { detail = c } }
             // skeleton rows: first load (8) or while fetching the next page (3)
             if (loading) items(if (results.isEmpty()) 8 else 3) { Column { CardRowSkeleton(); HorizontalDivider() } }
             if (!loading && !hasMore && results.isNotEmpty()) item {
@@ -222,7 +249,7 @@ private fun FilterMenu(label: String, selected: String?, options: List<Pair<Stri
 }
 
 @Composable
-private fun CardRow(c: JSONObject, onClick: () -> Unit) {
+private fun CardRow(c: JSONObject, highlight: String? = null, onClick: () -> Unit) {
     Column {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         CachedThumb(c.thumb(), Modifier.width(64.dp).height(90.dp))
@@ -232,8 +259,8 @@ private fun CardRow(c: JSONObject, onClick: () -> Unit) {
             Text(listOf(c.typeLine(), c.elementsLine()).filter { it.isNotBlank() }.joinToString(" • "),
                 style = MaterialTheme.typography.bodySmall, maxLines = 2)
             Text(c.statLine(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            Text(c.str("effect_raw").replace("\n", " "), style = MaterialTheme.typography.bodySmall, maxLines = 2,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Text(effectSnippet(c.str("effect_raw"), highlight), style = MaterialTheme.typography.bodySmall,
+                maxLines = if (highlight.isNullOrBlank()) 2 else 3, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
         }
     }
     HorizontalDivider()

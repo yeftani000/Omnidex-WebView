@@ -15,6 +15,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -200,6 +203,13 @@ class LifeState(ctx: android.content.Context) {
     }
 }
 
+/** One button on the radial wheel around the centre orb. */
+class OrbAction(
+    val icon: ImageVector? = null, val text: String? = null,
+    val enabled: Boolean = true, val active: Boolean = false, val keepOpen: Boolean = false,
+    val onClick: () -> Unit
+)
+
 @Composable
 fun LifeScreen(onExit: () -> Unit, locked: Boolean = true, onToggleLock: () -> Unit = {}) {
     val tablet = isTablet()
@@ -213,60 +223,51 @@ fun LifeScreen(onExit: () -> Unit, locked: Boolean = true, onToggleLock: () -> U
     val prefs = ctx.getSharedPreferences("omnidex", 0)
     // tablet landscape, 2 players: 0 = side by side, 1 = side by side facing each player, 2 = stacked (opponent upside down)
     var layoutMode by remember { mutableIntStateOf(prefs.getInt("life_layout", 0)) }
+    val n = state.players.size
     val sideBySide = tablet && landscape && layoutMode != 2
 
     androidx.activity.compose.BackHandler { onExit() }
 
-    Column(Modifier.fillMaxSize().displayCutoutPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onExit) { Icon(Icons.Filled.Close, "Exit fullscreen") }
-            // tap to cycle 2 -> 3 -> 4 -> 2 players
-            FilterChip(true, { state.resetPlayers(if (state.players.size >= 4) 2 else state.players.size + 1) }, { Text("${state.players.size} P") })
-            if (tablet && landscape && state.players.size == 2) {
-                FilterChip(false, {
-                    layoutMode = (layoutMode + 1) % 3
-                    prefs.edit().putInt("life_layout", layoutMode).apply()
-                }, { Text(when (layoutMode) { 0 -> "Side by side"; 1 -> "Facing"; else -> "Stacked" }) })
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onToggleLock) { Icon(Icons.Filled.Lock, "Rotation lock", tint = if (locked) MaterialTheme.colorScheme.primary else LocalContentColor.current.copy(alpha = 0.45f)) }
-            IconButton({ state.undo() }, enabled = state.log.isNotEmpty()) { Icon(UndoIcon, "Undo") }
-            IconButton({ showLog = true }) { Icon(Icons.Filled.List, "History") }
-            IconButton({ showTools = true }) { Icon(Icons.Filled.Star, "Dice / coin") }
-            IconButton({ confirmNew = true }) { Icon(Icons.Filled.Delete, "New game") }
-        }
-
-        if (state.players.size == 2 && sideBySide) {
-            // tablet landscape: Player 1 left, Player 2 right. In "Facing" mode each panel is turned toward its player.
-            Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(Modifier.fillMaxSize().displayCutoutPadding()) {
+        when {
+            n == 2 && sideBySide -> Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlayerPanel(state, 0, Modifier.weight(1f).fillMaxHeight().let { if (layoutMode == 1) it.rotateQuarter(true) else it })
                 PlayerPanel(state, 1, Modifier.weight(1f).fillMaxHeight().let { if (layoutMode == 1) it.rotateQuarter(false) else it })
             }
-        } else if (state.players.size == 2) {
-            // Player 1 at the bottom (facing you), Player 2 at the top (rotated for the opponent)
-            Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerPanel(state, 1, Modifier.weight(1f).fillMaxWidth().rotate(180f))
+            n == 2 -> Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Player 1 at the bottom (facing you), Player 2 at the top (rotated for the opponent)
+                PlayerPanel(state, 1, Modifier.weight(1f).fillMaxWidth().rotate(180f), turn = 180f)
                 PlayerPanel(state, 0, Modifier.weight(1f).fillMaxWidth())
             }
-        } else if (tablet) {
-            // tablet flat on a table: players on the top edge are rotated, 2 x 2 grid
-            val n = state.players.size
-            val top = if (n == 3) listOf(2, 1) else listOf(3, 1)
-            val bottom = if (n == 3) listOf(0) else listOf(0, 2)
-            Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    top.forEach { PlayerPanel(state, it, Modifier.weight(1f).fillMaxHeight().rotate(180f)) }
+            else -> {
+                // 3-4 players: grid, the top row is turned toward the players on the far side
+                val top = if (n == 3) listOf(2, 1) else listOf(3, 1)
+                val bottom = if (n == 3) listOf(0) else listOf(0, 2)
+                Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        top.forEach { PlayerPanel(state, it, Modifier.weight(1f).fillMaxHeight().rotate(180f), turn = 180f) }
+                    }
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        bottom.forEach { PlayerPanel(state, it, Modifier.weight(1f).fillMaxHeight()) }
+                    }
                 }
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    bottom.forEach { PlayerPanel(state, it, Modifier.weight(1f).fillMaxHeight()) }
-                }
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.players.size) { i -> PlayerPanel(state, i, Modifier.fillMaxWidth().height(340.dp)) }
             }
         }
+
+        // every global control lives in the wheel around the centre orb: tap = open/close, hold = new game
+        val actions = buildList {
+            add(OrbAction(Icons.Filled.Close) { onExit() })
+            add(OrbAction(text = "$n P") { state.resetPlayers(if (n >= 4) 2 else n + 1) })
+            add(OrbAction(Icons.Filled.Star) { showTools = true })
+            add(OrbAction(Icons.Filled.List) { showLog = true })
+            add(OrbAction(UndoIcon, enabled = state.log.isNotEmpty()) { state.undo() })
+            add(OrbAction(Icons.Filled.Lock, active = locked, keepOpen = true) { onToggleLock() })
+            if (tablet && landscape && n == 2) add(OrbAction(Icons.Filled.Refresh) {
+                layoutMode = (layoutMode + 1) % 3
+                prefs.edit().putInt("life_layout", layoutMode).apply()
+            })
+        }
+        CenterOrb(Modifier.align(Alignment.Center), actions) { confirmNew = true }
     }
 
     if (confirmNew) AlertDialog(
@@ -280,13 +281,53 @@ fun LifeScreen(onExit: () -> Unit, locked: Boolean = true, onToggleLock: () -> U
     if (showTools) RandomDialog(state.players.map { it.name }) { showTools = false }
 }
 
+/** Round button at the seam between the players. Tap: wheel of controls expands. Hold: new game. */
 @Composable
-fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
+private fun CenterOrb(modifier: Modifier, actions: List<OrbAction>, onHold: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val p by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium), label = "orb")
+    val radius = with(androidx.compose.ui.platform.LocalDensity.current) { 104.dp.toPx() }
+    // the container is big enough to contain the whole wheel (children outside a parent's bounds would not receive touches)
+    Box(modifier.size(280.dp), contentAlignment = Alignment.Center) {
+        if (p > 0.01f) actions.forEachIndexed { idx, a ->
+            val ang = Math.toRadians(-90.0 + idx * 360.0 / actions.size)
+            Box(
+                Modifier.offset { androidx.compose.ui.unit.IntOffset((kotlin.math.cos(ang) * radius * p).toInt(), (kotlin.math.sin(ang) * radius * p).toInt()) }
+                    .size(50.dp).graphicsLayer { alpha = p.coerceIn(0f, 1f); scaleX = 0.4f + 0.6f * p; scaleY = 0.4f + 0.6f * p }
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(if (a.active) Color(0xF02A5CA8) else Color(0xE6182038))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), androidx.compose.foundation.shape.CircleShape)
+                    .clickable(enabled = a.enabled) { a.onClick(); if (!a.keepOpen) open = false },
+                contentAlignment = Alignment.Center
+            ) {
+                val tint = Color.White.copy(alpha = if (a.enabled) 1f else 0.35f)
+                if (a.icon != null) Icon(a.icon, null, tint = tint) else Text(a.text.orEmpty(), color = tint, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+        }
+        Box(
+            Modifier.size(60.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(Brush.radialGradient(listOf(Color(0xFF5BB5FF), Color(0xFF1B3A8A))))
+                .border(2.dp, Color.White.copy(alpha = 0.75f), androidx.compose.foundation.shape.CircleShape)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { open = !open },
+                        onLongPress = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); open = false; onHold() }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) { Icon(if (open) Icons.Filled.Close else Icons.Filled.Menu, null, tint = Color.White) }
+    }
+}
+
+@Composable
+fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier, turn: Float = 0f) {
     val c = state.players[i]
     val big = isTablet()
     val accent = Color(PLAYER_COLORS[i % PLAYER_COLORS.size])
     var pending by remember { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var showDetails by remember { mutableStateOf(false) }
     var levelTarget by remember { mutableIntStateOf(0) }
     var counterIdx by remember { mutableIntStateOf(0) }
     val maxLevel = maxOf(3, c.levelOptions.keys.maxOrNull() ?: 0)
@@ -296,71 +337,100 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
     fun setLevel(target: Int, life: Int) {
         state.update(i, "${c.name}: Lv ${c.level} → $target (Life $life)") { it.copy(level = target, life = life.coerceAtLeast(1)) }
     }
-
-    fun changeLevel(target: Int) {
-        levelTarget = target
-        dialog = "level_choose"
-    }
+    fun changeLevel(target: Int) { levelTarget = target; dialog = "level_choose" }
 
     Card(modifier, shape = RoundedCornerShape(20.dp),
         border = BorderStroke(if (c.dead) 3.dp else 1.5.dp, if (c.dead) MaterialTheme.colorScheme.error else accent),
         colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.10f))) {
-        Box(Modifier.fillMaxSize()) {
-        // background = art of the selected card (Spirit at Lv 0, champion card otherwise), cached locally as WebP
-        CachedBackdrop(c.activeImage, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x590B1220), Color(0x330B1220), Color(0x8C0B1220)))))
-        Column(Modifier.align(Alignment.Center).widthIn(max = 860.dp).fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .background(Color(0x80101830)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleMedium, color = accent, maxLines = 1)
-                Text("Lv ${c.level}", style = MaterialTheme.typography.titleMedium)
-            }
-            // obvious pickers: filled + highlighted until chosen, outlined with the current card name afterwards
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PickerButton("Spirit", c.spirit, Modifier.weight(1f)) { dialog = "spirit" }
-                PickerButton("Champion", c.lineage, Modifier.weight(1f)) { dialog = "champion" }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val narrow = maxWidth < 260.dp
+            // background = art of the selected card, cached locally as WebP
+            CachedBackdrop(c.activeImage, Modifier.matchParentSize())
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x590B1220), Color(0x330B1220), Color(0x8C0B1220)))))
+
+            // whole left / right strips are the - / + buttons (hold to repeat)
+            Row(Modifier.fillMaxSize()) {
+                RepeatButton("−", Modifier.weight(0.34f).fillMaxHeight(), leftSide = true, dim = c.damage == 0) { if (state.bumpDamage(i, -1)) pending -= 1 }
+                Spacer(Modifier.weight(0.32f))
+                RepeatButton("+", Modifier.weight(0.34f).fillMaxHeight(), leftSide = false) { state.bumpDamage(i, 1); pending += 1 }
             }
 
-            // big minus / plus on both sides of the counter; hold either one to keep adding or removing
-            Row(Modifier.fillMaxWidth().weight(1f).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                RepeatButton("−", Modifier.weight(0.3f).fillMaxHeight(), leftSide = true, dim = c.damage == 0) { if (state.bumpDamage(i, -1)) pending -= 1 }
-                Box(Modifier.weight(0.4f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x73101830))
-                            .clickable { dialog = "damage" }.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        Text("DAMAGE", style = MaterialTheme.typography.labelSmall)
-                        AnimatedContent(
-                            targetState = c.damage,
-                            transitionSpec = {
-                                if (targetState > initialState) (slideInVertically { -it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { it / 2 } + fadeOut())
-                                else (slideInVertically { it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
-                            }, label = "damage"
-                        ) { d -> Text(d.toString(), fontSize = if (big) 96.sp else 60.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
-                        Text(
-                            if (c.dead) "DEFEATED • damage ≥ Life ${c.maxLife}"
-                            else "Life left ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
-                            Modifier.clickable { dialog = "life" },
-                            style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2,
-                            color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (pending != 0) Text(if (pending > 0) "+$pending" else "$pending", Modifier.align(Alignment.TopEnd),
-                        fontSize = 26.sp, color = if (pending > 0) Color(0xFFFF6B8A) else Color(0xFF5FD1C8))
+            // centre: damage + life left
+            Box(Modifier.align(Alignment.Center)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x73101830))
+                        .clickable { dialog = "damage" }.padding(horizontal = if (narrow) 10.dp else 18.dp, vertical = 8.dp)) {
+                    AnimatedContent(
+                        targetState = c.damage,
+                        transitionSpec = {
+                            if (targetState > initialState) (slideInVertically { -it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { it / 2 } + fadeOut())
+                            else (slideInVertically { it / 2 } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+                        }, label = "damage"
+                    ) { d -> Text(d.toString(), fontSize = if (big) 110.sp else if (narrow) 52.sp else 76.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+                    Text(
+                        if (c.dead) "DEFEATED • damage ≥ Life ${c.maxLife}"
+                        else "Life left ${c.remaining} / ${c.maxLife}" + if (c.lifeMod != 0) "  (${c.life}${if (c.lifeMod > 0) "+" else ""}${c.lifeMod})" else "",
+                        Modifier.clickable { dialog = "life" },
+                        style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2,
+                        color = if (c.dead) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
                 }
-                RepeatButton("+", Modifier.weight(0.3f).fillMaxHeight(), leftSide = false) { state.bumpDamage(i, 1); pending += 1 }
+                if (pending != 0) Text(if (pending > 0) "+$pending" else "$pending", Modifier.align(Alignment.TopEnd).offset(y = (-26).dp),
+                    fontSize = 26.sp, color = if (pending > 0) Color(0xFFFF6B8A) else Color(0xFF5FD1C8))
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Stepper("Lv ${c.level}",
-                    onMinus = { if (c.level > 0) changeLevel(c.level - 1) },
-                    onPlus = { if (c.level < maxLevel) changeLevel(c.level + 1) })
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+            // top-left: who + level; tap for everything else (Spirit, Champion, Lv, Life mod, counters)
+            Column(
+                Modifier.align(Alignment.TopStart).padding(10.dp).widthIn(max = maxWidth - 20.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x80101830)).clickable { showDetails = true }.padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.name, color = accent, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Lv ${c.level}", fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Filled.Edit, null, Modifier.size(14.dp))
+                }
+                val sub = listOfNotNull(c.spirit, c.lineage).joinToString(" • ")
+                Text(if (sub.isEmpty()) "+ Choose Spirit & Champion" else sub, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                    color = if (sub.isEmpty()) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f))
+            }
+
+            // bottom: counters only when there are some
+            if (c.counters.isNotEmpty()) Row(
+                Modifier.align(Alignment.BottomCenter).padding(10.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically
+            ) {
+                c.counters.forEachIndexed { idx, ct ->
+                    CounterChip(ct,
+                        onMinus = { state.update(i, "${c.name}: ${ct.name} −1") { p -> p.withCounter(idx) { it.copy(value = (it.value - 1).coerceAtLeast(0)) } } },
+                        onPlus = { state.update(i, "${c.name}: ${ct.name} +1") { p -> p.withCounter(idx) { it.copy(value = it.value + 1) } } },
+                        onEdit = { counterIdx = idx; dialog = "counter_edit" })
+                }
+            }
+        }
+    }
+
+    if (showDetails) androidx.compose.ui.window.Dialog(onDismissRequest = { showDetails = false }) {
+        Surface(Modifier.graphicsLayer { rotationZ = turn }, shape = RoundedCornerShape(24.dp), color = Color(0xF21A2140), contentColor = Color.White) {
+            Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.name, Modifier.weight(1f).clickable { dialog = "name" }, style = MaterialTheme.typography.titleLarge, color = accent)
+                    IconButton({ showDetails = false }) { Icon(Icons.Filled.Close, "Close") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PickerButton("Spirit", c.spirit, Modifier.weight(1f)) { dialog = "spirit" }
+                    PickerButton("Champion", c.lineage, Modifier.weight(1f)) { dialog = "champion" }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Stepper("Lv ${c.level}",
+                        onMinus = { if (c.level > 0) changeLevel(c.level - 1) },
+                        onPlus = { if (c.level < maxLevel) changeLevel(c.level + 1) })
                     ModChip(c.lifeMod,
                         onMinus = { state.update(i, "${c.name}: Life mod ${c.lifeMod - 1}") { it.copy(lifeMod = it.lifeMod - 1) } },
                         onPlus = { state.update(i, "${c.name}: Life mod ${c.lifeMod + 1}") { it.copy(lifeMod = it.lifeMod + 1) } })
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     c.counters.forEachIndexed { idx, ct ->
                         CounterChip(ct,
                             onMinus = { state.update(i, "${c.name}: ${ct.name} −1") { p -> p.withCounter(idx) { it.copy(value = (it.value - 1).coerceAtLeast(0)) } } },
@@ -371,7 +441,6 @@ fun PlayerPanel(state: LifeState, i: Int, modifier: Modifier) {
                         colors = AssistChipDefaults.assistChipColors(containerColor = Color(0x8C101830), labelColor = Color.White))
                 }
             }
-        }
         }
     }
 

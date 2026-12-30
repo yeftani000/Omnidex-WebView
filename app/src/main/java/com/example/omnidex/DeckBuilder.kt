@@ -361,12 +361,13 @@ private fun AddCardsPane(store: DeckStore, deck: Deck, modifier: Modifier, onOpe
     var hasMore by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf(1) }
     var error by remember { mutableStateOf<String?>(null) }
+    var mode by remember { mutableIntStateOf(0) }   // 0 = name, 1 = effect text
 
     suspend fun fetch(p: Int, q: String) {
         loading = true; error = null
         try {
             val params = mutableListOf("page" to p.toString(), "page_size" to "25", "sort" to "name")
-            if (q.isNotBlank()) params += "name" to q.trim()
+            if (q.isNotBlank()) params += (if (mode == 1) "effect" else "name") to q.trim()
             val root = Api.cardsPage(params)
             if (p == 1) results.clear()
             results.addAll(root.optJSONArray("data")?.objs().orEmpty())
@@ -374,11 +375,15 @@ private fun AddCardsPane(store: DeckStore, deck: Deck, modifier: Modifier, onOpe
         } catch (e: Exception) { error = "Failed to load cards: ${e.message}" }
         loading = false
     }
-    LaunchedEffect(query) { delay(350); fetch(1, query) }
+    LaunchedEffect(query, mode) { delay(250); fetch(1, query) }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("Search cards (name)") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
+            label = { Text(if (mode == 1) "Search effect text" else "Search cards (name)") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(mode == 0, { mode = 0 }, { Text("Name") })
+            FilterChip(mode == 1, { mode = 1 }, { Text("Effect text") })
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (loading && results.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalBottomInset.current)) {

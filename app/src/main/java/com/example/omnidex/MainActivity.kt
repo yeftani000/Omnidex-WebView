@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false
         }
         ThumbCache.init(applicationContext)
+        Api.cacheDir = java.io.File(cacheDir, "api").apply { mkdirs() }
         Lang.init(applicationContext)
         UiPrefs.init(applicationContext)
         omni = OmniWeb(
